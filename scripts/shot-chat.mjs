@@ -1,0 +1,24 @@
+// Screenshot one session on a phone viewport. usage: node scripts/shot-chat.mjs <out.png> <deviceId> <sessionId> [dark] [scrollTop]
+import {chromium} from 'playwright-core';
+if (!process.env.U || !process.env.P) throw new Error('set U and P to a test account on the relay');
+const [out, deviceId, sessionId, theme, scroll] = process.argv.slice(2);
+const base = process.env.RELAY ?? 'http://127.0.0.1:18930/dsh';
+const browser = await chromium.launch({channel: 'chrome', headless: true});
+const ctx = await browser.newContext({viewport: {width: 390, height: 844}, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: theme === 'dark' ? 'dark' : 'light', locale: 'zh-CN'});
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', e => errors.push(String(e)));
+await page.goto(`${base}/app/#/login`);
+await page.fill('#username', process.env.U);
+await page.fill('#password', process.env.P);
+await page.click('button[type=submit]');
+await page.waitForTimeout(1500);
+await page.goto(`${base}/app/#/d/${deviceId}/s/${sessionId}`);
+await page.waitForSelector('.msg-user, .msg-assistant, .tool-group, .chat-empty', {timeout: 20000});
+await page.waitForTimeout(1500);
+if (process.env.EXPAND) await page.click('.tool summary >> nth=-1');
+if (scroll) await page.evaluate(s => (document.querySelector('.transcript').scrollTop = Number(s)), scroll);
+await page.waitForTimeout(400);
+await page.screenshot({path: out});
+console.log('errors', JSON.stringify(errors));
+await browser.close();

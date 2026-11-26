@@ -1,0 +1,27 @@
+{
+  "name": "dsh-mobile-bridge",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "DSH plugin: DSH 随行 phone app reads and drives this desktop DSH through an outbound relay link",
+  "main": "./dist/index.js",
+  "files": [
+    "dist/index.js",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@dsh-mobile/protocol": "workspace:*",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
+    "werift": "^0.22.9",
+    "ws": "8.22.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

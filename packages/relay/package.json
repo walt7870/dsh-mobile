@@ -1,0 +1,22 @@
+{
+  "name": "@dsh-mobile/relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH 随行 relay: accounts, pairing, and the phone ⇄ desktop WebSocket hub",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@dsh-mobile/protocol": "workspace:*",
+    "nodemailer": "^7.0.13",
+    "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/ws": "^8.18.2"
+  }
+}

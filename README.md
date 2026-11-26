@@ -1,0 +1,125 @@
+<p align="center"><img src="design/icon/dsh-mobile-icon.svg" width="96" height="96" alt="DSH 随行"></p>
+
+# DSH 随行（dsh-mobile）
+
+在手机上查看和继续电脑上的 DeepSeek Harness（DSH）桌面版会话：会话、回复、工具调用和桌面端实时一致；可以发消息、新建会话、停止本轮、批准操作、回答 DSH 的提问。能直连时数据走点对点（WebRTC），连不上自动改走服务器中转。
+
+线上体验：<https://www.niuwancheng.cn/dsh/>（官网与应用是同一个页面；Android 提供安装包，iPhone 用 Safari 添加到主屏幕）。
+
+> DSH 随行是 DeepSeek Harness 的第三方扩展插件与移动端，不是 DeepSeek 官方产品。
+
+## 功能
+
+| | |
+| --- | --- |
+| 实时同步 | 手机读写的是电脑上 DSH 正在用的同一份会话（插件以「另一个桌面窗口」的身份调用 DSH 自己的接口），不是副本 |
+| 继续对话 | 发消息、新建会话；运行中可以排队或插话；随时停止本轮 |
+| 确认与回答 | DSH 的审批与 `ask_user_question` 提问在手机上弹出卡片，任一端先回答即可 |
+| 会话列表 | 按工作区文件夹分组、可折叠，长文件夹只显示最近 5 个；搜索；运行中 / 待确认状态 |
+| 对话阅读 | 执行过程（思考 + 工具调用）折叠成一行；长消息折叠；Markdown、表格、代码块 |
+| 账号 | 用户名密码注册（邮箱验证码）、飞书登录（可选）、多台电脑、移除后凭据立即失效 |
+| 连接 | 点对点直连（WebRTC 数据通道）优先，失败自动回退到服务器中转 |
+| Android App | WebView 外壳，页面热更新；外壳自带版本检查与应用内更新 |
+
+## 架构
+
+```
+ 手机（网页 / Android App）                                  电脑上的 DSH 桌面版
+ packages/app                                               packages/bridge（DSH 插件）
+     │                                                           │  DSH API Gateway（进程内）
+     │  ① HTTPS 登录、注册、配对                                   │  dispatchRpc / openWireStream
+     │  ② WSS 信令 + 兜底中转 ───────►  中转服务  ◄─────── WSS（电脑主动连出）
+     │                              packages/relay
+     │                              账号 · 配对 · 转发 · 信令
+     │
+     └──── ③ WebRTC 数据通道（STUN 穿透，能直连时数据不经过服务器）────┘
+```
+
+- **服务器做什么**：账号、配对、按账号转发，以及给 WebRTC 交换连接信息（信令）。互联网上的两台设备第一次互相找到对方，至少需要一个双方都能访问的地方，所以「完全不要服务器」做不到；直连建立后，会话数据不再经过服务器。
+- **电脑不开放端口**：插件主动连出到中转服务；直连靠 STUN 打洞（同一局域网时走局域网）。
+- **会话内容瘦身**：只传手机显示要用的事件，去掉回复里重复的流式过程、模型上下文、工具定义等，工具输出截到 8000 字；WebSocket 开启 permessage-deflate。实测一页历史在线路上从 208 KB 降到 87 KB。
+- **首页加载**：构建时预渲染、按页面拆包、启动请求提前并行；手机 4G 模拟下首屏主要内容从 1.3 秒降到 0.65 秒。
+- 协议定义在 `packages/protocol`；摸清的 DSH 0.2.x 内部接口见 [docs/dsh-remote-api.md](docs/dsh-remote-api.md)。
+
+## 目录
+
+| 目录 | 内容 |
+| --- | --- |
+| `packages/protocol` | `dsh-mobile.v1` 帧定义、手机端可调用的 DSH 命名空间白名单、会话内容瘦身、WebRTC 信令与分片 |
+| `packages/bridge` | DSH 插件 `dsh-mobile-bridge`：`/mobile pair <配对码> \| status \| on \| off \| forget`；中转连接与 WebRTC 直连（[werift](https://github.com/shinyoshiaki/werift-webrtc)，纯 TypeScript，打包成单文件） |
+| `packages/relay` | 中转服务（Node 24 单文件，`node:sqlite`，无原生依赖）：账号、邮箱验证、飞书 OAuth、配对、WebSocket 转发、静态页面 |
+| `packages/app` | Vite + Preact 网页应用（PWA），同时是首页（构建时预渲染） |
+| `android/` | Android 外壳 App，`build.sh` 不依赖 Gradle（javac → d8 → aapt2 → apksigner） |
+| `site/install.sh` | 电脑插件一键安装脚本 |
+| `deploy/` | 部署脚本、nginx location、环境变量模板 |
+| `design/icon/` | 图标源文件 |
+| `scripts/` | 构建、截图、性能测量、端到端与直连测试替身 |
+| `tests/` | vitest：中转服务集成测试、会话转写、内容瘦身、分片 |
+
+## 使用
+
+1. 手机打开站点，下载 Android App 或在 iPhone 上「添加到主屏幕」，注册并登录。
+2. 电脑（macOS / Linux，DSH 桌面版 0.2.x）安装插件：
+   ```bash
+   curl -fsSL https://www.niuwancheng.cn/dsh/install.sh | bash
+   ```
+   脚本把插件放到 `~/.dsh/plugins/dsh-mobile-bridge`，加入 DSH 的 desktop 配置（先备份），然后重启 DSH。Windows 请下载插件包按页面说明手动配置。
+3. 在 App 里点「添加电脑」拿到配对码，在任意 DSH 会话里发送 `/mobile pair 配对码`。
+
+## 开发
+
+```bash
+pnpm install
+pnpm test                                  # vitest
+pnpm typecheck && (cd packages/app && pnpm exec tsc --noEmit -p .)
+node scripts/build-static.mjs              # 网页应用（含首页预渲染）、插件包、APK、manifest.json → static/web；中转服务 → packages/relay/dist
+SKIP_APK=1 node scripts/build-static.mjs   # 不重新打 APK
+DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node packages/relay/dist/main.js
+```
+
+- **本机调试插件**：在 `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 加 `"dsh-mobile-bridge": "link:<本仓库>/packages/bridge"`，并加进 `dsh.profile.bundles`；`pnpm --filter dsh-mobile-bridge build` 后重启 DSH；`/mobile pair <配对码> http://127.0.0.1:18930/dsh/` 连本地中转。
+- **不连真实 DSH 的测试替身**：`scripts/fake-device.mjs`（固定会话，界面评审用）；`scripts/p2p-harness.ts`（运行真实插件连接模块 + 假 DSH 接口，验证浏览器 ⇄ 插件的 WebRTC 直连）。
+- **其他脚本**：`probe.mjs` / `probe-live.mjs` 经中转直接调 DSH 接口；`shot-*.mjs` 截图；`perf.mjs` 测首页加载；`e2e-ask.mjs` 手机界面发消息并回答提问；`dsh-command.mjs` 通过调试端口在 DSH 窗口输入命令（DSH 需以 `--remote-debugging-port=9333` 启动）；`icons.mjs` 生成图标位图。需要账号的脚本从环境变量 `U` / `P` 读取测试账号。
+
+## 部署
+
+中转服务是一个 Docker 容器（`node:24-alpine` 直接运行 `main.js`），前面由 nginx / OpenResty 提供 HTTPS，挂在站点的 `/dsh/` 路径下。
+
+1. 服务器上创建 `/etc/dsh-mobile/relay.env`（0600），模板见 [deploy/relay.env.example](deploy/relay.env.example)：
+
+   | 变量 | 说明 |
+   | --- | --- |
+   | `PUBLIC_ORIGIN`、`BASE_PATH` | 对外地址，例如 `https://example.com` 与 `/dsh` |
+   | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证码；不设 `SMTP_HOST` 则关闭邮箱验证 |
+   | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 飞书自建应用；重定向 URL 填 `{PUBLIC_ORIGIN}{BASE_PATH}/api/auth/feishu/callback` |
+   | `ICE_SERVERS` | 逗号分隔的 `stun:` / `turn:` 地址；不设时用内置列表（国内可用的小米、哔哩哔哩、芒果 TV，以及 Cloudflare、Google） |
+   | `ALLOW_REGISTER`、`TRUST_PROXY` | 是否开放注册；是否信任反向代理的客户端 IP |
+
+2. 在站点的 server 块里 include [deploy/openresty-location.conf](deploy/openresty-location.conf)（含 WebSocket 升级头），检查并重载 nginx。
+3. 部署：`DEPLOY_SSH=root@your-server deploy/deploy.sh`（构建 → 上传到 `/opt/dsh-mobile/releases/<时间>` → 切换 `current` → 重启容器 → 健康检查）。只改了环境变量时用 `deploy/deploy.sh restart`。
+
+域名 `www.niuwancheng.cn/dsh` 写在 `site/install.sh`、插件默认中转地址（`packages/bridge/src/store.ts`）和 Android 外壳（`android/src/.../MainActivity.java`、`Updater.java`）里，自建部署时一并替换。
+
+## Android App
+
+- 外壳加载线上 `/dsh/`，页面部署后即生效；只有图标、版本、原生能力变化才需要发 APK。
+- 发版：改 `android/AndroidManifest.xml` 的 `versionCode`（+1）/ `versionName` 并同步 `BuildInfo.java`，在 `android/release.json` 写更新说明，然后部署。`/dsh/download/manifest.json` 会带上版本号、大小和说明。
+- 1.0.2 起 App 启动时检查更新（每 6 小时最多一次，账号页可手动检查），应用内下载后交给系统 `PackageInstaller` 安装。不用 `DownloadManager`：它要等网络被判定为「已验证」，很多国内手机（没有 Google 联网检测）一直等不到。
+- 签名密钥在 `~/.config/dsh-mobile/android/`（`build.sh` 首次运行生成，不在仓库里）。换密钥后已安装的用户无法覆盖升级，务必备份。
+
+## 安全
+
+- 手机拥有与电脑上 DSH 窗口相同的能力，所以插件只放行会话、工作区、技能、文件引用和确认相关的命名空间（`ALLOWED_NAMESPACES`），插件管理、设置、终端等在电脑端直接拒绝。
+- 密码 scrypt 加盐；登录会话与设备凭据只保存哈希；状态变更接口要求自定义请求头并校验来源；登录、注册、配对、验证码都有频率限制；配对码 8 位、10 分钟、一次性。
+- 直连数据通道由 WebRTC（DTLS）加密；中转连接走 TLS。中转服务不保存会话内容。
+- 已知限制：所有手机连接共用电脑上 DSH 的 owner 权限，尚未做逐设备的权限分级。
+
+## 验证情况与限制
+
+- 自动化测试：中转服务（CSRF/来源、注册登录、邮箱验证码、配对一次性、转发、跨账号隔离、离线、移除设备）、会话转写、内容瘦身、分片。
+- 真实 DSH 桌面版 0.2.2-rc.1：手机发消息 → DSH 提问 → 手机作答，桌面同步显示。
+- 直连：Chrome ⇄ 插件（werift）在本机经 STUN 建立数据通道并完成会话加载；尚未在不同网络（移动网络 ⇄ 家庭宽带）的真机间验证穿透成功率。两端都在对称型 NAT 后时无法直连，会回退中转（未部署 TURN）。
+- Android：模拟器（API 34）上验证安装、更新横幅、应用内更新全流程；真机未测。iOS 未在真机测试。
+- 工具审批卡片（`approval/request`）的代码路径与提问相同，但未在真实审批策略下触发验证。
+
+更多实现细节：[docs/dsh-remote-api.md](docs/dsh-remote-api.md)（DSH 接口）、[design/icon/README.md](design/icon/README.md)（图标）。

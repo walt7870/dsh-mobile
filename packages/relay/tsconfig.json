@@ -1,0 +1,1 @@
+{"extends": "../../tsconfig.base.json", "compilerOptions": {"rootDir": "./src", "outDir": "./dist-types", "lib": ["ES2023"], "types": ["node"], "emitDeclarationOnly": true}, "include": ["src/**/*"], "references": [{"path": "../protocol"}]}

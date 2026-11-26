@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.env.*
+*.local.json
+*.tsbuildinfo
+data/
+deploy/LOCAL.md
+dist-ssr/
+dist/
+node_modules/
+static/

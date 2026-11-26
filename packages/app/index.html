@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f6f3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121412" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="DSH 随行" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <title>DSH 随行 · 在手机上继续电脑里的 DSH 会话</title>
+    <meta name="description" content="DSH 随行把电脑上的 DeepSeek Harness（DSH）带到手机：实时查看会话、继续对话、确认操作、回答提问。支持 Android 和 iPhone。" />
+    <script>
+      // Start the two start-up requests before any script loads; remember whether this browser was signed in.
+      (function () {
+        var o = {credentials: 'same-origin'};
+        window.__dshmBoot = {me: fetch('/dsh/api/me', o), config: fetch('/dsh/api/config', o)};
+        var h = document.documentElement, ua = navigator.userAgent;
+        var pf = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'ios' : 'desktop';
+        h.className += ' pf-' + pf + (pf === 'desktop' ? '' : ' pf-mobile');
+        if (/MicroMessenger|Lark|Feishu|QQ\/|DingTalk|WeiBo/i.test(ua)) h.className += ' in-embedded';
+        if (/DSHMobileApp\//.test(ua) || matchMedia('(display-mode: standalone)').matches || navigator.standalone) h.className += ' in-app';
+        try {
+          if (localStorage.getItem('dshm:in') === '1') h.className += ' signed-in';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app" data-prerendered="home"><!--app-html--></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

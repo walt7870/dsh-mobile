@@ -1,0 +1,404 @@
+/**
+ * The phone's link to one desktop: a WebSocket to the relay carrying DSH Remote calls.
+ *
+ * `rpc(endpoint, args)` resolves with the method's value or rejects with a {@link RemoteError}.
+ * `stream(endpoint, args, onItem)` returns a handle; when the socket or the desktop drops, every
+ * open stream receives `onEnd(error)` and the owner reopens it after `status` turns `online`.
+ */
+import {DEFAULT_ICE_SERVERS, P2P_CHANNEL, Reassembler, fragment, type AppFrame, type DeviceInfo, type IceServer, type PublicUser, type RelayToAppFrame, type RemoteFailure} from '@dsh-mobile/protocol';
+import {BASE, api} from './api';
+
+export type Transport = 'relay' | 'p2p';
+
+const P2P_KEY = 'dshm:p2p';
+const P2P_SETUP_MS = 12_000;
+const P2P_RETRY_MS = [15_000, 60_000, 300_000];
+
+/** Point-to-point is on unless the user turned it off (account page) or the browser lacks WebRTC. */
+export function p2pPreferred(): boolean {
+  try {
+    return typeof RTCPeerConnection !== 'undefined' && localStorage.getItem(P2P_KEY) !== '0';
+  } catch {
+    return false;
+  }
+}
+
+export function setP2PPreferred(on: boolean): void {
+  localStorage.setItem(P2P_KEY, on ? '1' : '0');
+}
+
+let iceServers: Promise<IceServer[]> | undefined;
+function getIceServers(): Promise<IceServer[]> {
+  iceServers ??= api
+    .config()
+    .then(c => (c.iceServers?.length ? c.iceServers : DEFAULT_ICE_SERVERS))
+    .catch(() => DEFAULT_ICE_SERVERS);
+  return iceServers;
+}
+
+export type LinkStatus = 'connecting' | 'online' | 'desktop-offline' | 'offline' | 'unauthorized' | 'removed';
+
+export class RemoteError extends Error {
+  constructor(
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+export interface StreamHandle {
+  close(): void;
+  send(value: unknown): void;
+}
+
+interface OpenStream {
+  onItem: (value: unknown) => void;
+  onEnd: (error?: RemoteError) => void;
+  via: Transport;
+}
+
+type Listener = () => void;
+
+export class DeviceLink {
+  status: LinkStatus = 'connecting';
+  /** Which path new calls take; bumps `transportVersion` when it changes so owners reopen streams. */
+  transport: Transport = 'relay';
+  transportVersion = 0;
+  private pc: RTCPeerConnection | undefined;
+  private dc: RTCDataChannel | undefined;
+  private p2pTimer: number | undefined;
+  private p2pFailures = 0;
+  private readonly joiner = new Reassembler();
+  device: DeviceInfo | null = null;
+  user: PublicUser | null = null;
+  private ws: WebSocket | undefined;
+  private nextId = 1;
+  private readonly calls = new Map<number, {resolve: (v: unknown) => void; reject: (e: RemoteError) => void}>();
+  private readonly streams = new Map<number, OpenStream>();
+  private readonly listeners = new Set<Listener>();
+  private retry = 0;
+  private timer: number | undefined;
+  private ping: number | undefined;
+  private closed = false;
+
+  constructor(readonly deviceId: string) {
+    this.connect();
+    document.addEventListener('visibilitychange', this.onVisible);
+    window.addEventListener('online', this.onVisible);
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  dispose(): void {
+    this.closed = true;
+    clearTimeout(this.timer);
+    clearInterval(this.ping);
+    document.removeEventListener('visibilitychange', this.onVisible);
+    window.removeEventListener('online', this.onVisible);
+    this.stopP2P(false);
+    this.ws?.close(1000);
+    this.failAll(new RemoteError('link/closed', '连接已关闭'));
+  }
+
+  /** Reconnect now (e.g. after the user taps retry). */
+  reconnect(): void {
+    if (this.closed) return;
+    clearTimeout(this.timer);
+    this.retry = 0;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED) this.connect();
+  }
+
+  rpc<T>(endpoint: string, args: Record<string, unknown>, timeoutMs = 30_000): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      if (this.status !== 'online' || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        reject(new RemoteError('link/offline', this.status === 'desktop-offline' ? '电脑不在线' : '尚未连接'));
+        return;
+      }
+      const id = this.nextId++;
+      const timer = window.setTimeout(() => {
+        this.calls.delete(id);
+        reject(new RemoteError('link/timeout', '电脑没有响应，请稍后重试'));
+      }, timeoutMs);
+      this.calls.set(id, {
+        resolve: v => {
+          clearTimeout(timer);
+          resolve(v as T);
+        },
+        reject: e => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      this.sendFrame({t: 'rpc', id, endpoint, payload: {args}}, this.transport);
+    });
+  }
+
+  /** Send over the data channel when that is the current path, else over the relay socket. */
+  private sendFrame(frame: AppFrame, via: Transport): void {
+    if (via === 'p2p' && this.dc?.readyState === 'open') {
+      for (const part of fragment(JSON.stringify(frame))) this.dc.send(part);
+      return;
+    }
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+  }
+
+  stream(endpoint: string, args: Record<string, unknown>, onItem: (value: unknown) => void, onEnd: (error?: RemoteError) => void): StreamHandle {
+    const sid = this.nextId++;
+    const ws = this.ws;
+    if (this.status !== 'online' || !ws || ws.readyState !== WebSocket.OPEN) {
+      queueMicrotask(() => onEnd(new RemoteError('link/offline', '尚未连接')));
+      return {close() {}, send() {}};
+    }
+    const via: Transport = this.transport === 'p2p' && this.dc?.readyState === 'open' ? 'p2p' : 'relay';
+    this.streams.set(sid, {onItem, onEnd, via});
+    this.sendFrame({t: 'open', sid, endpoint, payload: {args}}, via);
+    return {
+      close: () => {
+        if (this.streams.delete(sid)) this.sendFrame({t: 'cancel', sid}, via);
+      },
+      send: value => this.sendFrame({t: 'up', sid, value}, via),
+    };
+  }
+
+  private readonly onVisible = () => {
+    if (document.visibilityState === 'visible' && (this.status === 'offline' || this.status === 'connecting')) this.reconnect();
+  };
+
+  private setStatus(status: LinkStatus): void {
+    this.status = status;
+    for (const l of this.listeners) l();
+  }
+
+  private connect(): void {
+    const url = new URL(`${BASE}/api/client`, location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('device', this.deviceId);
+    this.setStatus('connecting');
+    const ws = new WebSocket(url, 'dsh-mobile.v1');
+    this.ws = ws;
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      this.retry = 0;
+      clearInterval(this.ping);
+      this.ping = window.setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('{"t":"ping"}'), 25_000);
+    };
+    ws.onmessage = event => {
+      let frame: RelayToAppFrame;
+      try {
+        frame = JSON.parse(String(event.data)) as RelayToAppFrame;
+      } catch {
+        return;
+      }
+      this.receive(frame);
+    };
+    ws.onclose = event => {
+      clearInterval(this.ping);
+      if (this.ws !== ws) return;
+      this.stopP2P(false);
+      this.failAll(new RemoteError('link/offline', '连接已断开'));
+      if (this.closed) return;
+      if (event.code === 4401 || (!opened && event.code === 1006 && this.retry > 2 && navigator.onLine)) {
+        // The upgrade was refused: check whether the login is still valid before retrying forever.
+        void fetch(`${BASE}/api/me`, {credentials: 'same-origin'})
+          .then(r => r.json())
+          .then((body: {user: unknown}) => {
+            if (!body.user) this.setStatus('unauthorized');
+            else this.schedule();
+          })
+          .catch(() => this.schedule());
+        return;
+      }
+      if (event.code === 4403) {
+        this.setStatus('removed');
+        return;
+      }
+      this.schedule();
+    };
+  }
+
+  private schedule(): void {
+    this.setStatus('offline');
+    const delay = Math.min(15_000, 500 * 2 ** this.retry) * (0.6 + Math.random() * 0.4);
+    this.retry += 1;
+    this.timer = window.setTimeout(() => this.connect(), document.visibilityState === 'hidden' ? Math.max(delay, 10_000) : delay);
+  }
+
+  private receive(frame: RelayToAppFrame): void {
+    switch (frame.t) {
+      case 'hello':
+        this.user = frame.user;
+        this.device = frame.device;
+        this.setStatus(frame.device?.online ? 'online' : 'desktop-offline');
+        if (frame.device?.online) this.startP2P();
+        return;
+      case 'device': {
+        const wasOnline = this.status === 'online';
+        this.device = frame.device;
+        if (!frame.device?.online && wasOnline) {
+          this.stopP2P(false);
+          this.failAll(new RemoteError('link/desktop-offline', '电脑已离线'));
+        }
+        this.setStatus(frame.device?.online ? 'online' : 'desktop-offline');
+        if (frame.device?.online && !wasOnline) this.startP2P();
+        return;
+      }
+      case 'p2p.answer':
+        void this.pc?.setRemoteDescription({type: 'answer', sdp: frame.sdp}).catch(() => this.stopP2P(true));
+        return;
+      case 'p2p.ice':
+        if (frame.candidate?.candidate) void this.pc?.addIceCandidate(frame.candidate).catch(() => undefined);
+        return;
+      case 'p2p.unavailable':
+        this.stopP2P(true);
+        return;
+      case 'rpc.result': {
+        const call = this.calls.get(frame.id);
+        if (!call) return;
+        this.calls.delete(frame.id);
+        if (frame.result.ok) call.resolve(frame.result.value);
+        else call.reject(toError(frame.result.error));
+        return;
+      }
+      case 'item':
+        this.streams.get(frame.sid)?.onItem(frame.value);
+        return;
+      case 'end': {
+        const s = this.streams.get(frame.sid);
+        this.streams.delete(frame.sid);
+        s?.onEnd();
+        return;
+      }
+      case 'error': {
+        const s = this.streams.get(frame.sid);
+        this.streams.delete(frame.sid);
+        s?.onEnd(toError(frame.error));
+        return;
+      }
+      case 'pong':
+        return;
+    }
+  }
+
+  // ---------- point-to-point ----------
+
+  /** Try a direct data channel to the desktop; the relay keeps working meanwhile. */
+  startP2P(): void {
+    if (this.closed || this.pc || !p2pPreferred() || this.status !== 'online') return;
+    clearTimeout(this.p2pTimer);
+    void getIceServers().then(servers => {
+      if (this.closed || this.pc || this.status !== 'online') return;
+      let pc: RTCPeerConnection;
+      try {
+        pc = new RTCPeerConnection({iceServers: servers as RTCIceServer[]});
+      } catch {
+        return;
+      }
+      this.pc = pc;
+      const dc = pc.createDataChannel(P2P_CHANNEL, {ordered: true});
+      this.dc = dc;
+      const setup = window.setTimeout(() => {
+        if (this.pc === pc && this.transport !== 'p2p') this.stopP2P(true);
+      }, P2P_SETUP_MS);
+      pc.onicecandidate = e => {
+        if (e.candidate && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({t: 'p2p.ice', candidate: e.candidate.toJSON()}));
+      };
+      pc.onconnectionstatechange = () => {
+        if ((pc.connectionState === 'failed' || pc.connectionState === 'closed') && this.pc === pc) this.stopP2P(true);
+      };
+      dc.onopen = () => {
+        clearTimeout(setup);
+        if (this.pc !== pc) return;
+        this.p2pFailures = 0;
+        this.setTransport('p2p');
+      };
+      dc.onclose = () => {
+        if (this.pc === pc) this.stopP2P(true);
+      };
+      dc.onmessage = e => {
+        const text = this.joiner.push(typeof e.data === 'string' ? e.data : '');
+        if (text === null) return;
+        try {
+          this.receive(JSON.parse(text) as RelayToAppFrame);
+        } catch {
+          // ignore a malformed frame
+        }
+      };
+      void pc
+        .createOffer()
+        .then(offer => pc.setLocalDescription(offer))
+        .then(() => {
+          if (this.ws?.readyState === WebSocket.OPEN && pc.localDescription) {
+            this.ws.send(JSON.stringify({t: 'p2p.offer', sdp: pc.localDescription.sdp, iceServers: servers}));
+          }
+        })
+        .catch(() => this.stopP2P(true));
+    });
+  }
+
+  /** Close the direct channel; streams that ran over it end so their owners reopen them on the relay. */
+  stopP2P(retry: boolean): void {
+    const pc = this.pc;
+    this.pc = undefined;
+    const dc = this.dc;
+    this.dc = undefined;
+    if (pc) {
+      try {
+        dc?.close();
+        pc.close();
+      } catch {
+        // already closed
+      }
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({t: 'p2p.close'}));
+    }
+    if (this.transport === 'p2p') {
+      const moved = [...this.streams.entries()].filter(([, s]) => s.via === 'p2p');
+      for (const [sid, s] of moved) {
+        this.streams.delete(sid);
+        s.onEnd(new RemoteError('link/transport', '连接方式已切换'));
+      }
+      this.setTransport('relay');
+    }
+    clearTimeout(this.p2pTimer);
+    if (retry && !this.closed) {
+      const delay = P2P_RETRY_MS[Math.min(this.p2pFailures, P2P_RETRY_MS.length - 1)]!;
+      this.p2pFailures += 1;
+      this.p2pTimer = window.setTimeout(() => this.startP2P(), delay);
+    }
+  }
+
+  private setTransport(t: Transport): void {
+    if (this.transport === t) return;
+    this.transport = t;
+    this.transportVersion += 1;
+    for (const l of this.listeners) l();
+  }
+
+  private failAll(error: RemoteError): void {
+    for (const call of this.calls.values()) call.reject(error);
+    this.calls.clear();
+    const streams = [...this.streams.values()];
+    this.streams.clear();
+    for (const s of streams) s.onEnd(error);
+  }
+}
+
+function toError(failure: RemoteFailure): RemoteError {
+  return new RemoteError(failure.code, friendly(failure));
+}
+
+/** User-facing text for DSH failures; raw codes stay out of the interface. */
+function friendly(failure: RemoteFailure): string {
+  const code = failure.code;
+  if (code === 'relay/device-offline' || code === 'link/desktop-offline') return '电脑不在线';
+  if (code === 'bridge/endpoint-forbidden') return '手机端不支持这个操作';
+  if (code === 'session/writer-held') return '这个会话正被其他程序占用';
+  if (code === 'session/not-found') return '会话不存在或已删除';
+  if (code === 'remote-access/denied') return '没有权限执行这个操作';
+  if (code.startsWith('gateway/')) return '电脑上的 DSH 暂时无法处理这个请求，请稍后重试';
+  return failure.message && /[一-龥]/.test(failure.message) ? failure.message : '操作失败，请稍后重试';
+}

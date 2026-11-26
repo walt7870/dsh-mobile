@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DSH 随行 icon (design/icon/dsh-mobile-icon.svg, 256-unit grid): a whale
+     whose spout is the Amphion "A" with its sound bars. Scaled to sit inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="256" android:viewportHeight="256">
+    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.7" android:scaleY="0.7" android:translateX="-2.2" android:translateY="0.7">
+        <path android:pathData="M78,104 105,48Q110,40 115,48L142,104" android:strokeColor="#F4F4E9" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M99,88v6m11-22v22m11-14v14" android:strokeColor="#4DD8BD" android:strokeWidth="7.5" android:strokeLineCap="round" />
+        <path android:pathData="M177,66a11,11 0 1,0 22,0a11,11 0 1,0 -22,0Z" android:fillColor="#4DD8BD" />
+    <group android:pivotX="140" android:pivotY="150" android:scaleX="1.08" android:scaleY="1.08" android:translateX="-12" android:translateY="10">
+        <path android:pathData="M60,158C60,122 94,104 132,106C166,108 186,126 192,146L200,134C204,126 214,120 222,122C218,132 214,140 206,146C216,146 224,152 226,160C216,162 206,160 198,156C192,182 166,200 128,200C88,200 60,186 60,158Z" android:fillColor="#5B8CFF" />
+        <path android:pathData="M68,170C84,188 110,193 132,192C152,191 168,185 180,176C150,183 100,183 68,170Z" android:fillColor="#DCE8FF" />
+        <path android:pathData="M86,146a10,10 0 1,0 20,0a10,10 0 1,0 -20,0Z" android:fillColor="#102D35" />
+        <path android:pathData="M95.9,142.5a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0Z" android:fillColor="#FFFFFF" />
+        <path android:pathData="M105,164a9,5 0 1,0 18,0a9,5 0 1,0 -18,0Z" android:fillColor="#FF9EB5" android:fillAlpha="0.75" />
+        <path android:pathData="M68,160a6,4 0 1,0 12,0a6,4 0 1,0 -12,0Z" android:fillColor="#FF9EB5" android:fillAlpha="0.6" />
+        <path android:pathData="M142,172q10,12 24,8" android:strokeColor="#3F6FE0" android:strokeWidth="7" android:strokeLineCap="round" />
+        <path android:pathData="M84,164q5,5 10,0" android:strokeColor="#102D35" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    </group>
+    </group>
+</vector>
