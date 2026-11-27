@@ -1,6 +1,7 @@
 {
   "name": "dsh-mobile",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "DSH 随行：手机遥控桌面 DeepSeek Harness —— 中转服务、桌面插件、移动端与官网",

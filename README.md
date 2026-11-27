@@ -123,3 +123,7 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 - 工具审批卡片（`approval/request`）的代码路径与提问相同，但未在真实审批策略下触发验证。
 
 更多实现细节：[docs/dsh-remote-api.md](docs/dsh-remote-api.md)（DSH 接口）、[design/icon/README.md](design/icon/README.md)（图标）。
+
+## 许可证
+
+[MIT](LICENSE)

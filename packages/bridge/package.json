@@ -1,12 +1,14 @@
 {
   "name": "dsh-mobile-bridge",
   "version": "0.2.0",
+  "license": "MIT",
   "type": "module",
   "description": "DSH plugin: DSH 随行 phone app reads and drives this desktop DSH through an outbound relay link",
   "main": "./dist/index.js",
   "files": [
     "dist/index.js",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "LICENSE"
   ],
   "scripts": {
     "build": "node build.mjs",
