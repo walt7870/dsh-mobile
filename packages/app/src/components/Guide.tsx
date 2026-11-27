@@ -93,7 +93,16 @@ export const APK_URL = `${BASE}download/dsh-mobile.apk`;
 /** The Android shell: its version from the user agent, and its bridge (1.0.2+). */
 declare global {
   interface Window {
-    DSHApp?: {version(): string; versionCode(): number; checkUpdate(): void};
+    DSHApp?: {
+      version(): string;
+      versionCode(): number;
+      checkUpdate(): void;
+      /** 1.0.3+: read aloud with the phone's own speech engine. */
+      canSpeak?(): boolean;
+      speak?(text: string): void;
+      stopSpeaking?(): void;
+    };
+    __dshmSpeech?: (event: 'start' | 'done' | 'error') => void;
   }
 }
 
@@ -329,7 +338,13 @@ export function Faq() {
       <h3>常见问题</h3>
       <details class="faq">
         <summary>手机上能做什么？</summary>
-        <p>查看所有工作区和会话，发消息、新建会话、停止运行中的轮次，批准或拒绝操作，回答 DSH 的提问。上传附件、切换模型、修改 DSH 设置请在电脑上操作。</p>
+        <p>查看所有工作区和会话，打字或用语音发消息、新建会话、停止运行中的轮次，批准或拒绝操作，回答 DSH 的提问。上传附件、切换模型、修改 DSH 设置请在电脑上操作。</p>
+      </details>
+      <details class="faq">
+        <summary>语音输入怎么用？声音会上传到哪里？</summary>
+        <p>
+          在会话输入框点麦克风，说出要做的事，文字会边说边出现，点「发送」或「转为文字」修改后再发；勾选「停顿后自动发送」后，说完停一秒就会发出。声音直接传到你自己的电脑上识别（首次使用时电脑会下载约 26 MB 的语音模型），不经过第三方语音服务，服务器只转发、不保存。Android App 需 1.0.3 及以上。
+        </p>
       </details>
       <details class="faq">
         <summary>电脑关机或合上盖子会怎样？</summary>

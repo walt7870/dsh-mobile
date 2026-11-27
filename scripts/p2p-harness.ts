@@ -1,5 +1,7 @@
 // Runs the real bridge Tunnel (with werift P2P) against a local relay, with a fake DSH host that
 // serves one workspace and session. Lets a real browser test the direct data channel end to end.
+// Also answers voice input (mobile/asr) with the real recognizer when DSH_MOBILE_ASR_DIR points at
+// packages/bridge/dist (see scripts/voice-e2e.mjs).
 // usage: node <bundled harness> <relayBase> <deviceToken>
 import {Tunnel} from '../packages/bridge/src/tunnel';
 
@@ -19,8 +21,8 @@ const ctx = {
     if (name === 'connection') return {createPeer: () => ({id: `peer${++peers}`, principal: {kind: 'owner'}, signal: new AbortController().signal, dispose() {}})};
     if (name === 'typertGateway')
       return {
-        async dispatchRpc(endpoint: string, _payload: unknown, _signal: AbortSignal, peer: {id: string}) {
-          calls.push(`rpc ${endpoint} via ${peer.id}`);
+        async dispatchRpc(endpoint: string, payload: any, _signal: AbortSignal, peer: {id: string}) {
+          calls.push(`rpc ${endpoint} via ${peer.id}${endpoint === 'session/prompt' ? ` ${JSON.stringify((payload?.args ?? payload)?.request?.content)}` : ''}`);
           if (endpoint === 'session/list') return {ok: true, value: {items: [{sessionId: 's1', updatedAt: now, running: false, blank: false, agentAvailable: true, projections: {values: {title: '直连测试会话'}}}]}};
           return {ok: true, value: {records: [], hasMore: false, cursor: 0}};
         },

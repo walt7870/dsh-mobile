@@ -50,6 +50,8 @@ export class RemoteError extends Error {
 export interface StreamHandle {
   close(): void;
   send(value: unknown): void;
+  /** No more uplink values (the stream itself stays open for the answer). */
+  end(): void;
 }
 
 interface OpenStream {
@@ -151,7 +153,7 @@ export class DeviceLink {
     const ws = this.ws;
     if (this.status !== 'online' || !ws || ws.readyState !== WebSocket.OPEN) {
       queueMicrotask(() => onEnd(new RemoteError('link/offline', '尚未连接')));
-      return {close() {}, send() {}};
+      return {close() {}, send() {}, end() {}};
     }
     const via: Transport = this.transport === 'p2p' && this.dc?.readyState === 'open' ? 'p2p' : 'relay';
     this.streams.set(sid, {onItem, onEnd, via});
@@ -161,6 +163,7 @@ export class DeviceLink {
         if (this.streams.delete(sid)) this.sendFrame({t: 'cancel', sid}, via);
       },
       send: value => this.sendFrame({t: 'up', sid, value}, via),
+      end: () => this.sendFrame({t: 'upend', sid}, via),
     };
   }
 

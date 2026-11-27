@@ -1,12 +1,14 @@
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'preact/hooks';
 import type {ComponentChildren, VNode} from 'preact';
-import {ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleSlash, LoaderCircle, ShieldQuestion, Square} from 'lucide-preact';
+import {ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleSlash, LoaderCircle, ShieldQuestion, Square, Volume2} from 'lucide-preact';
 import {streamedKeys, Transcript, toolSummary, type Item} from '../lib/transcript';
 import {RemoteError, type StreamHandle} from '../lib/link';
 import type {Desktop, Interaction, QuestionRequest} from '../lib/desktop';
 import {go} from '../lib/router';
 import {Markdown} from '../components/Markdown';
 import {Alert, CenterState, Spinner, TopBar} from '../components/ui';
+import {MicButton, VoicePanel, voicePrefs} from '../components/VoicePanel';
+import {isSpeaking, onSpeaking, speak, stopSpeaking} from '../lib/speech';
 import {statusText, useDesktop} from './Sessions';
 
 type FollowState = 'opening' | 'live' | 'waiting' | 'error' | 'missing';
@@ -139,6 +141,28 @@ export function Chat(props: {deviceId: string; sessionId: string}) {
 
   const row = desktop.sessions.get(props.sessionId);
   const running = row?.running ?? transcript.running;
+
+  // ---- read the reply aloud after a message sent by voice ----
+  const readAfter = useRef<{known: Set<string>; sawRun: boolean} | null>(null);
+  const [speaking, setSpeakingState] = useState(isSpeaking());
+  useEffect(() => onSpeaking(setSpeakingState), []);
+  useEffect(() => () => stopSpeaking(), [props.sessionId]);
+  useEffect(() => {
+    const wait = readAfter.current;
+    if (!wait) return;
+    if (running) {
+      wait.sawRun = true;
+      return;
+    }
+    if (!wait.sawRun) return;
+    readAfter.current = null;
+    const reply = transcript
+      .items()
+      .filter((i): i is Extract<Item, {kind: 'assistant'}> => i.kind === 'assistant' && !wait.known.has(i.key))
+      .pop();
+    const text = reply?.blocks.filter(b => b.type === 'text').map(b => b.text).join('\n\n');
+    if (text) speak(text);
+  }, [running, version]);
   const interactions = desktop.interactionsFor(props.sessionId);
   const items = transcript.items();
   const title = row?.title ?? '会话';
@@ -206,7 +230,11 @@ export function Chat(props: {deviceId: string; sessionId: string}) {
           sessionId={props.sessionId}
           running={running}
           disabled={!online || follow === 'missing'}
-          onSent={(requestId, text) => {
+          speaking={speaking}
+          onSent={(requestId, text, viaVoice) => {
+            if (viaVoice && voicePrefs().readAloud) {
+              readAfter.current = {known: new Set(transcript.items().filter(i => i.kind === 'assistant').map(i => i.key)), sawRun: false};
+            }
             transcript.addPending(requestId, text);
             setStick(true);
             bump();
@@ -507,7 +535,8 @@ function Composer(props: {
   sessionId: string;
   running: boolean;
   disabled: boolean;
-  onSent: (requestId: string, text: string) => void;
+  speaking: boolean;
+  onSent: (requestId: string, text: string, viaVoice: boolean) => void;
   onFailed: (requestId: string) => void;
 }) {
   const draftKey = `dshm:draft:${props.sessionId}`;
@@ -516,6 +545,7 @@ function Composer(props: {
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [voice, setVoice] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -530,14 +560,23 @@ function Composer(props: {
     el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.4)}px`;
   }, [text]);
 
-  const send = async () => {
-    const value = text.trim();
-    if (!value || sending || props.disabled) return;
+  useEffect(() => {
+    if (props.disabled) setVoice(false);
+  }, [props.disabled]);
+
+  const send = async (spoken?: string) => {
+    const value = (spoken ?? text).trim();
+    if (!value) return;
+    if (sending || props.disabled) {
+      // still sending the previous one (or just went offline): keep what was said in the box
+      if (spoken !== undefined) setText(current => (current.trim() ? `${current.trimEnd()} ${value}` : value));
+      return;
+    }
     const requestId = uuid();
     setSending(true);
     setError(null);
-    setText('');
-    props.onSent(requestId, value);
+    if (spoken === undefined) setText('');
+    props.onSent(requestId, value, spoken !== undefined);
     try {
       await props.desktop.link.rpc('session/prompt', {
         request: {
@@ -550,7 +589,7 @@ function Composer(props: {
       });
     } catch (e) {
       props.onFailed(requestId);
-      setText(current => current || value);
+      setText(current => (current ? (spoken !== undefined ? `${current} ${value}` : current) : value));
       setError(`${e instanceof RemoteError || e instanceof Error ? e.message : '发送失败'}。消息已放回输入框。`);
     } finally {
       setSending(false);
@@ -579,6 +618,21 @@ function Composer(props: {
           {error}
         </div>
       ) : null}
+      {voice ? (
+        <VoicePanel
+          link={props.desktop.link}
+          running={props.running}
+          onClose={() => setVoice(false)}
+          onResult={(spoken, action) => {
+            setVoice(false);
+            if (action === 'send') void send(spoken);
+            else {
+              setText(current => (current.trim() ? `${current.trimEnd()} ${spoken}` : spoken));
+              requestAnimationFrame(() => area.current?.focus());
+            }
+          }}
+        />
+      ) : (
       <div class="composer">
         <label class="visually-hidden" for="composer">
           消息
@@ -597,6 +651,7 @@ function Composer(props: {
             }
           }}
         />
+        <MicButton disabled={props.disabled} onClick={() => setVoice(true)} />
         {props.running && !canSend ? (
           <button class="send-btn stop-btn" onClick={() => void stop()} disabled={stopping || props.disabled} aria-label="停止本轮">
             {stopping ? <LoaderCircle size={18} class="spin-icon" /> : <Square size={16} fill="currentColor" />}
@@ -607,7 +662,18 @@ function Composer(props: {
           </button>
         )}
       </div>
-      {props.running ? (
+      )}
+      {props.speaking ? (
+        <div class="composer-meta speaking-bar" role="status">
+          <span>
+            <Volume2 size={14} /> 正在朗读回复
+          </span>
+          <button class="link-btn" onClick={() => stopSpeaking()}>
+            停止朗读
+          </button>
+        </div>
+      ) : null}
+      {props.running && !voice ? (
         <div class="composer-meta">
           <span>正在运行 · 新消息</span>
           <div class="mode-toggle" role="group" aria-label="运行中发送方式">

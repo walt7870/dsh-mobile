@@ -1,21 +1,27 @@
 package cn.niuwancheng.dshmobile;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import java.util.Locale;
 
 /**
  * DSH 随行 for Android: the web app at https://www.niuwancheng.cn/dsh/ in a full-screen WebView.
@@ -26,8 +32,14 @@ public class MainActivity extends Activity {
     private WebView web;
     private Updater updater;
     private boolean showingError = false;
+    private static final int REQUEST_MIC = 41;
+    /** The page's microphone request waiting for the system permission dialog. */
+    private PermissionRequest pendingMic;
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private String pendingSpeech;
 
-    /** What the page may ask of the shell: its version, and a manual update check. */
+    /** What the page may ask of the shell: its version, update check, and reading text aloud. */
     final class AppBridge {
         @JavascriptInterface
         public String version() {
@@ -43,6 +55,63 @@ public class MainActivity extends Activity {
         public void checkUpdate() {
             runOnUiThread(() -> updater.check(true));
         }
+
+        /** Whether a text-to-speech engine is installed (the page hides read-aloud otherwise). */
+        @JavascriptInterface
+        public boolean canSpeak() {
+            Intent intent = new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE);
+            return !getPackageManager().queryIntentServices(intent, 0).isEmpty();
+        }
+
+        @JavascriptInterface
+        public void speak(String text) {
+            runOnUiThread(() -> speakNow(text));
+        }
+
+        @JavascriptInterface
+        public void stopSpeaking() {
+            runOnUiThread(() -> {
+                pendingSpeech = null;
+                if (tts != null) tts.stop();
+            });
+        }
+    }
+
+    private void speakNow(String text) {
+        if (text == null || text.isEmpty()) return;
+        if (tts == null) {
+            pendingSpeech = text;
+            tts = new TextToSpeech(this, status -> {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (!ttsReady) {
+                    notifyPage("window.__dshmSpeech&&__dshmSpeech('error')");
+                    return;
+                }
+                int lang = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(Locale.getDefault());
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override public void onStart(String id) { notifyPage("window.__dshmSpeech&&__dshmSpeech('start')"); }
+                    @Override public void onDone(String id) { notifyPage("window.__dshmSpeech&&__dshmSpeech('done')"); }
+                    @Override public void onError(String id) { notifyPage("window.__dshmSpeech&&__dshmSpeech('error')"); }
+                    @Override public void onStop(String id, boolean interrupted) { notifyPage("window.__dshmSpeech&&__dshmSpeech('done')"); }
+                });
+                String waiting = pendingSpeech;
+                pendingSpeech = null;
+                if (waiting != null) tts.speak(waiting, TextToSpeech.QUEUE_FLUSH, null, "dshm");
+            });
+            return;
+        }
+        if (!ttsReady) {
+            pendingSpeech = text;
+            return;
+        }
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "dshm");
+    }
+
+    private void notifyPage(String script) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript(script, null);
+        });
     }
 
     @Override
@@ -66,7 +135,26 @@ public class MainActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, false);
 
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            // Voice input: the page asks for the microphone; only our own pages get it.
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                boolean mic = false;
+                for (String r : request.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) mic = true;
+                Uri origin = request.getOrigin();
+                if (!mic || !"https".equals(origin.getScheme()) || !"www.niuwancheng.cn".equals(origin.getHost())) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    return;
+                }
+                if (pendingMic != null) pendingMic.deny();
+                pendingMic = request;
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -144,6 +232,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code != REQUEST_MIC || pendingMic == null) return;
+        PermissionRequest request = pendingMic;
+        pendingMic = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) request.grant(new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        else request.deny();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         updater.onResume();
@@ -165,6 +262,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (updater != null) updater.dispose();
+        if (tts != null) tts.shutdown();
         if (web != null) {
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();

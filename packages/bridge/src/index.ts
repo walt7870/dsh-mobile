@@ -92,7 +92,8 @@ class Bridge {
     const store = loadStore();
     if (!store) return '未配对。在手机上打开 DSH 随行 →「添加电脑」，拿到配对码后运行 /mobile pair <配对码>。';
     const state = this.tunnel?.current ?? ({kind: 'stopped'} as TunnelState);
-    const head = `设备「${store.deviceName}」· ${store.relayUrl}`;
+    const voice = this.tunnel?.asr.modelReady() ? '语音识别模型已就绪' : '语音识别模型将在手机首次使用语音时下载（约 26 MB）';
+    const head = `设备「${store.deviceName}」· ${store.relayUrl}\n${voice}`;
     switch (state.kind) {
       case 'online':
         return `${head}\n在线，${state.clients} 个手机连接中。`;

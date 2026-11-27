@@ -75,6 +75,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      sherpa-onnx:
+        specifier: 2.0.3
+        version: 2.0.3
       werift:
         specifier: ^0.22.9
         version: 0.22.9
@@ -1157,6 +1160,9 @@ packages:
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
     hasBin: true
+
+  sherpa-onnx@2.0.3:
+    resolution: {integrity: sha512-Tt3XNk58RwSleBw5oX5SOqsuT04uQcOb2OxpxynjJE0oRGpUUjLlIegRygJVhnsLtGRKpEtkacsOnNrjj5txyA==}
 
   siginfo@2.0.0:
     resolution: {integrity: sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==}
@@ -2313,6 +2319,8 @@ snapshots:
       fsevents: 2.3.3
 
   semver@6.3.2: {}
+
+  sherpa-onnx@2.0.3: {}
 
   siginfo@2.0.0: {}
 

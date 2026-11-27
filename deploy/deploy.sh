@@ -2,6 +2,7 @@
 # Deploy DSH 随行 to a server with Docker and nginx/OpenResty in front (see README「部署」).
 #   DEPLOY_SSH=root@your-server deploy/deploy.sh          build, upload, (re)start the container, check health
 #   DEPLOY_SSH=root@your-server deploy/deploy.sh restart  restart only (e.g. after editing /etc/dsh-mobile/relay.env)
+#   DEPLOY_SSH=root@your-server deploy/deploy.sh models   upload the speech model mirror (once; see packages/bridge/src/asr.ts)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${DEPLOY_SSH:?set DEPLOY_SSH, e.g. DEPLOY_SSH=root@example.com}"
@@ -24,6 +25,15 @@ curl -fsS http://127.0.0.1:18930/healthz; echo
 
 if [ "${1:-}" = restart ]; then
   ssh "$DEPLOY_SSH" "$restart_remote"
+  exit 0
+fi
+
+if [ "${1:-}" = models ]; then
+  dir="$(node scripts/fetch-asr-model.mjs)"
+  id="$(basename "$dir")"
+  ssh "$DEPLOY_SSH" "mkdir -p /var/lib/dsh-mobile/models/$id"
+  scp -q "$dir/model.int8.onnx" "$dir/tokens.txt" "$DEPLOY_SSH":/var/lib/dsh-mobile/models/$id/
+  ssh "$DEPLOY_SSH" "cd /var/lib/dsh-mobile/models/$id && sha256sum model.int8.onnx tokens.txt"
   exit 0
 fi
 

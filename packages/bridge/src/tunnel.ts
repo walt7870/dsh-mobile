@@ -11,6 +11,7 @@
 import {hostname, platform} from 'node:os';
 import WebSocket from 'ws';
 import {
+  ASR_ENDPOINT,
   CLOSE,
   MAX_FRAME_BYTES,
   PROTOCOL,
@@ -27,8 +28,9 @@ import {
 } from '@dsh-mobile/protocol';
 import type {ApiGateway, ConnectionService, DshContext, Peer} from './dsh.js';
 import {P2PLinks} from './p2p.js';
+import {Asr, AsrError} from './asr.js';
 
-export const BRIDGE_VERSION = '0.2.0';
+export const BRIDGE_VERSION = '0.3.0';
 
 export interface TunnelOptions {
   relayUrl: string;
@@ -111,6 +113,7 @@ export class Tunnel {
     log: message => this.options.log(message),
   });
   private readonly users = new Map<string, string>();
+  readonly asr = new Asr({relayUrl: () => this.options.relayUrl, log: message => this.options.log(message)});
 
   constructor(
     private readonly ctx: DshContext,
@@ -133,6 +136,7 @@ export class Tunnel {
     this.socket?.close(1000, 'bridge stopped');
     this.socket = undefined;
     await this.dropAllClients();
+    await this.asr.dispose();
     this.setState({kind: 'stopped'});
   }
 
@@ -267,6 +271,7 @@ export class Tunnel {
       case 'rpc':
         return this.rpc(client, frame.id, frame.endpoint, frame.payload);
       case 'open':
+        if (frame.endpoint === ASR_ENDPOINT) return this.openAsr(client, frame.sid);
         return this.open(client, frame.sid, frame.endpoint, frame.payload);
       case 'up':
         client.streams.get(frame.sid)?.uplink.push(frame.value);
@@ -326,6 +331,45 @@ export class Tunnel {
         client.send({t: 'error', sid, error: toFailure(error, this.gateway())});
       }
     } finally {
+      uplink.end();
+      client.streams.delete(sid);
+    }
+  }
+
+  /** Voice input: audio in over the uplink, recognized text out as items (see `AsrEvent`). */
+  private async openAsr(client: ClientState, sid: number): Promise<void> {
+    const control = new AbortController();
+    const uplink = new UplinkQueue();
+    client.streams.set(sid, {control, uplink});
+    control.signal.addEventListener('abort', () => uplink.end(), {once: true});
+    const fail = (error: unknown) => {
+      if (control.signal.aborted && !(error instanceof AsrError)) return;
+      const e = error instanceof AsrError ? {code: error.code, message: error.message} : toFailure(error);
+      client.send({t: 'error', sid, error: e});
+    };
+    let utterance: ReturnType<Asr['open']> | undefined;
+    try {
+      utterance = this.asr.open(
+        value => client.send({t: 'item', sid, value}),
+        error => {
+          fail(error);
+          control.abort(error);
+          uplink.end();
+        }
+      );
+      for await (const value of uplink) {
+        if (control.signal.aborted) break;
+        const pcm = (value as {pcm?: unknown} | null)?.pcm;
+        if (typeof pcm === 'string') utterance.audio(pcm);
+      }
+      if (control.signal.aborted) return;
+      const text = await utterance.finish();
+      client.send({t: 'item', sid, value: {type: 'final', text}});
+      client.send({t: 'end', sid});
+    } catch (error) {
+      if (!control.signal.aborted) fail(error);
+    } finally {
+      utterance?.drop();
       uplink.end();
       client.streams.delete(sid);
     }

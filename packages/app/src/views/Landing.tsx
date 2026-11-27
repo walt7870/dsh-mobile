@@ -123,7 +123,7 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
               <Feature title="实时同步" text="工作区、会话列表、回复与工具调用逐字同步。电脑上发的消息，手机上马上看到，反过来也一样。">
                 <path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4" />
               </Feature>
-              <Feature title="继续对话" text="在任意会话里发新指令，或新建会话。运行中可以排队，也可以插话让本轮参考；随时停止本轮。">
+              <Feature title="继续对话" text="在任意会话里发新指令，或新建会话；也可以直接说话，说完自动发送，回复可以朗读出来。运行中可以排队或插话，随时停止本轮。">
                 <path d="M4 5h16v11H8l-4 4z" />
                 <path d="M8 10h8" />
               </Feature>

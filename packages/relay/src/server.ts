@@ -488,19 +488,22 @@ export function createRelay(config: RelayConfig): Relay {
   }
 
   const staticRoot = resolve(config.staticDir);
+  const modelsRoot = config.dataDir === ':memory:' ? undefined : join(resolve(config.dataDir), 'models');
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, path: string): void {
     // One web root: the app (which is also the home page) plus install.sh and download/.
     if (path === '/app' || path.startsWith('/app/')) return redirect(res, `${base}/`);
-    const root = join(staticRoot, 'web');
-    let file = normalize(join(root, decodeURIComponent(path)));
+    // Speech models the plugin downloads on first use: kept in DATA_DIR/models, outside releases.
+    const model = path.startsWith('/download/models/') && modelsRoot;
+    const root = model ? modelsRoot : join(staticRoot, 'web');
+    let file = normalize(join(root, decodeURIComponent(model ? path.slice('/download/models'.length) : path)));
     if (!file.startsWith(root)) {
       res.writeHead(400).end();
       return;
     }
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     if (!existsSync(file)) {
-      if (extname(path)) {
+      if (extname(path) || model) {
         res.writeHead(404, {'content-type': 'text/plain; charset=utf-8'});
         res.end('Not found');
         return;
@@ -512,7 +515,7 @@ export function createRelay(config: RelayConfig): Relay {
     const download = file.startsWith(join(root, 'download'));
     const headers: Record<string, string> = {
       'content-type': MIME[ext] ?? 'application/octet-stream',
-      'cache-control': hashed ? 'public, max-age=31536000, immutable' : ext === '.html' || download || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=3600',
+      'cache-control': hashed || model ? 'public, max-age=31536000, immutable' : ext === '.html' || download || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=3600',
       'x-content-type-options': 'nosniff',
     };
     if (ext === '.html') Object.assign(headers, {'referrer-policy': 'same-origin', 'x-frame-options': 'DENY'});

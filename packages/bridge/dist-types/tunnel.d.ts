@@ -1,5 +1,6 @@
 import type { DshContext } from './dsh.js';
-export declare const BRIDGE_VERSION = "0.2.0";
+import { Asr } from './asr.js';
+export declare const BRIDGE_VERSION = "0.3.0";
 export interface TunnelOptions {
     relayUrl: string;
     token: string;
@@ -37,6 +38,7 @@ export declare class Tunnel {
     private deviceName;
     private readonly p2p;
     private readonly users;
+    readonly asr: Asr;
     constructor(ctx: DshContext, options: TunnelOptions);
     get current(): TunnelState;
     start(): void;
@@ -52,6 +54,8 @@ export declare class Tunnel {
     private handle;
     private rpc;
     private open;
+    /** Voice input: audio in over the uplink, recognized text out as items (see `AsrEvent`). */
+    private openAsr;
     private dropClient;
     private dropAllClients;
 }

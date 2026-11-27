@@ -184,5 +184,40 @@ export declare class Reassembler {
     private readonly pending;
     push(message: string): string | null;
 }
+/**
+ * Stream handled by the plugin itself, not DSH: the phone opens it, sends 16 kHz mono 16-bit PCM
+ * as base64 `up` values, and ends the uplink when the speaker is done. The plugin answers with
+ * `AsrEvent` items and ends the stream after `final`.
+ */
+export declare const ASR_ENDPOINT = "mobile/asr";
+export declare const ASR_SAMPLE_RATE = 16000;
+/** Longest utterance one stream accepts, in seconds. */
+export declare const ASR_MAX_SECONDS = 120;
+export interface AsrUp {
+    /** base64 of little-endian Int16 samples at ASR_SAMPLE_RATE. */
+    pcm: string;
+}
+export type AsrEvent = 
+/** First use on this computer: the model is being downloaded (bytes). */
+{
+    type: 'model';
+    received: number;
+    total: number;
+} | {
+    type: 'ready';
+}
+/** Everything recognized so far; earlier pauses are joined with a comma. */
+ | {
+    type: 'partial';
+    text: string;
+}
+/** The speaker paused after saying something (about 1.2 s of silence). */
+ | {
+    type: 'pause';
+    text: string;
+} | {
+    type: 'final';
+    text: string;
+};
 export {};
 //# sourceMappingURL=index.d.ts.map

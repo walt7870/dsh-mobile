@@ -9,3 +9,4 @@ dist-ssr/
 dist/
 node_modules/
 static/
+.cache/

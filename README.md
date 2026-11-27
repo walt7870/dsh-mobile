@@ -2,7 +2,7 @@
 
 # DSH 随行（dsh-mobile）
 
-在手机上查看和继续电脑上的 DeepSeek Harness（DSH）桌面版会话：会话、回复、工具调用和桌面端实时一致；可以发消息、新建会话、停止本轮、批准操作、回答 DSH 的提问。能直连时数据走点对点（WebRTC），连不上自动改走服务器中转。
+在手机上查看和继续电脑上的 DeepSeek Harness（DSH）桌面版会话：会话、回复、工具调用和桌面端实时一致；可以打字或说话发消息、新建会话、停止本轮、批准操作、回答 DSH 的提问。能直连时数据走点对点（WebRTC），连不上自动改走服务器中转。
 
 线上体验：<https://www.niuwancheng.cn/dsh/>（官网与应用是同一个页面；Android 提供安装包，iPhone 用 Safari 添加到主屏幕）。
 
@@ -14,6 +14,7 @@
 | --- | --- |
 | 实时同步 | 手机读写的是电脑上 DSH 正在用的同一份会话（插件以「另一个桌面窗口」的身份调用 DSH 自己的接口），不是副本 |
 | 继续对话 | 发消息、新建会话；运行中可以排队或插话；随时停止本轮 |
+| 语音 | 说话下达任务：声音传到你自己的电脑，由插件用轻量离线模型识别，边说边出字；可停顿后自动发送；回复可朗读（手机自带语音引擎） |
 | 确认与回答 | DSH 的审批与 `ask_user_question` 提问在手机上弹出卡片，任一端先回答即可 |
 | 会话列表 | 按工作区文件夹分组、可折叠，长文件夹只显示最近 5 个；搜索；运行中 / 待确认状态 |
 | 对话阅读 | 执行过程（思考 + 工具调用）折叠成一行；长消息折叠；Markdown、表格、代码块 |
@@ -39,6 +40,7 @@
 - **电脑不开放端口**：插件主动连出到中转服务；直连靠 STUN 打洞（同一局域网时走局域网）。
 - **会话内容瘦身**：只传手机显示要用的事件，去掉回复里重复的流式过程、模型上下文、工具定义等，工具输出截到 8000 字；WebSocket 开启 permessage-deflate。实测一页历史在线路上从 208 KB 降到 87 KB。
 - **首页加载**：构建时预渲染、按页面拆包、启动请求提前并行；手机 4G 模拟下首屏主要内容从 1.3 秒降到 0.65 秒。
+- **语音识别在电脑上做**：手机把麦克风音频降到 16 kHz、16 bit 单声道，每 200 ms 一帧经直连或中转发给插件（约 43 KB/s）；插件在工作线程里用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（WebAssembly，无原生依赖）跑流式中文模型 `streaming-zipformer-small-ctc-zh-int8`（26 MB），识别速度约为实时的 25 倍，边说边回传文字。模型在首次使用时下载到 `~/.config/dsh-mobile/models/`，先从中转服务的镜像取、再回退到 Hugging Face，按固定的 SHA-256 校验；空闲 10 分钟后释放内存（工作线程约 200 MB）。这样手机和 App 不需要内置模型，也不依赖第三方语音服务。
 - 协议定义在 `packages/protocol`；摸清的 DSH 0.2.x 内部接口见 [docs/dsh-remote-api.md](docs/dsh-remote-api.md)。
 
 ## 目录
@@ -46,7 +48,7 @@
 | 目录 | 内容 |
 | --- | --- |
 | `packages/protocol` | `dsh-mobile.v1` 帧定义、手机端可调用的 DSH 命名空间白名单、会话内容瘦身、WebRTC 信令与分片 |
-| `packages/bridge` | DSH 插件 `dsh-mobile-bridge`：`/mobile pair <配对码> \| status \| on \| off \| forget`；中转连接与 WebRTC 直连（[werift](https://github.com/shinyoshiaki/werift-webrtc)，纯 TypeScript，打包成单文件） |
+| `packages/bridge` | DSH 插件 `dsh-mobile-bridge`：`/mobile pair <配对码> \| status \| on \| off \| forget`；中转连接与 WebRTC 直连（[werift](https://github.com/shinyoshiaki/werift-webrtc)，纯 TypeScript，打包成单文件）；语音识别（`asr.ts` + `asr-worker.ts`，sherpa-onnx WebAssembly） |
 | `packages/relay` | 中转服务（Node 24 单文件，`node:sqlite`，无原生依赖）：账号、邮箱验证、飞书 OAuth、配对、WebSocket 转发、静态页面 |
 | `packages/app` | Vite + Preact 网页应用（PWA），同时是首页（构建时预渲染） |
 | `android/` | Android 外壳 App，`build.sh` 不依赖 Gradle（javac → d8 → aapt2 → apksigner） |
@@ -78,7 +80,7 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 ```
 
 - **本机调试插件**：在 `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 加 `"dsh-mobile-bridge": "link:<本仓库>/packages/bridge"`，并加进 `dsh.profile.bundles`；`pnpm --filter dsh-mobile-bridge build` 后重启 DSH；`/mobile pair <配对码> http://127.0.0.1:18930/dsh/` 连本地中转。
-- **不连真实 DSH 的测试替身**：`scripts/fake-device.mjs`（固定会话，界面评审用）；`scripts/p2p-harness.ts`（运行真实插件连接模块 + 假 DSH 接口，验证浏览器 ⇄ 插件的 WebRTC 直连）。
+- **不连真实 DSH 的测试替身**：`scripts/fake-device.mjs`（固定会话，界面评审用）；`scripts/p2p-harness.ts`（运行真实插件连接模块 + 假 DSH 接口，验证浏览器 ⇄ 插件的 WebRTC 直连和语音）；`scripts/voice-e2e.mjs`（本地中转 + 上面的替身 + Chrome 用 WAV 文件模拟麦克风，验证模型从镜像下载、边说边出字、发送、停顿自动发送）；`scripts/asr-harness.ts`（只测插件的识别模块，可用 DSH 自带的 Electron 以 `ELECTRON_RUN_AS_NODE=1` 运行）。
 - **其他脚本**：`probe.mjs` / `probe-live.mjs` 经中转直接调 DSH 接口；`shot-*.mjs` 截图；`perf.mjs` 测首页加载；`e2e-ask.mjs` 手机界面发消息并回答提问；`dsh-command.mjs` 通过调试端口在 DSH 窗口输入命令（DSH 需以 `--remote-debugging-port=9333` 启动）；`icons.mjs` 生成图标位图。需要账号的脚本从环境变量 `U` / `P` 读取测试账号。
 
 ## 部署
@@ -96,7 +98,8 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
    | `ALLOW_REGISTER`、`TRUST_PROXY` | 是否开放注册；是否信任反向代理的客户端 IP |
 
 2. 在站点的 server 块里 include [deploy/openresty-location.conf](deploy/openresty-location.conf)（含 WebSocket 升级头），检查并重载 nginx。
-3. 部署：`DEPLOY_SSH=root@your-server deploy/deploy.sh`（构建 → 上传到 `/opt/dsh-mobile/releases/<时间>` → 切换 `current` → 重启容器 → 健康检查）。只改了环境变量时用 `deploy/deploy.sh restart`。
+3. 语音模型镜像（一次）：`DEPLOY_SSH=root@your-server deploy/deploy.sh models`，把模型放到服务器的 `/var/lib/dsh-mobile/models/`，由中转服务在 `/dsh/download/models/` 提供。不放镜像时插件会直接从 Hugging Face 下载（国内较慢）。
+4. 部署：`DEPLOY_SSH=root@your-server deploy/deploy.sh`（构建 → 上传到 `/opt/dsh-mobile/releases/<时间>` → 切换 `current` → 重启容器 → 健康检查）。只改了环境变量时用 `deploy/deploy.sh restart`。
 
 域名 `www.niuwancheng.cn/dsh` 写在 `site/install.sh`、插件默认中转地址（`packages/bridge/src/store.ts`）和 Android 外壳（`android/src/.../MainActivity.java`、`Updater.java`）里，自建部署时一并替换。
 
@@ -104,6 +107,7 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 
 - 外壳加载线上 `/dsh/`，页面部署后即生效；只有图标、版本、原生能力变化才需要发 APK。
 - 发版：改 `android/AndroidManifest.xml` 的 `versionCode`（+1）/ `versionName` 并同步 `BuildInfo.java`，在 `android/release.json` 写更新说明，然后部署。`/dsh/download/manifest.json` 会带上版本号、大小和说明。
+- 1.0.3 起支持麦克风（`WebChromeClient.onPermissionRequest` + `RECORD_AUDIO`，只对本站页面授权）和朗读（系统 `TextToSpeech`，页面经 `DSHApp.speak` 调用）。更早的版本点麦克风时页面会提示更新。
 - 1.0.2 起 App 启动时检查更新（每 6 小时最多一次，账号页可手动检查），应用内下载后交给系统 `PackageInstaller` 安装。不用 `DownloadManager`：它要等网络被判定为「已验证」，很多国内手机（没有 Google 联网检测）一直等不到。
 - 签名密钥在 `~/.config/dsh-mobile/android/`（`build.sh` 首次运行生成，不在仓库里）。换密钥后已安装的用户无法覆盖升级，务必备份。
 
@@ -120,6 +124,7 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 - 真实 DSH 桌面版 0.2.2-rc.1：手机发消息 → DSH 提问 → 手机作答，桌面同步显示。
 - 直连：Chrome ⇄ 插件（werift）在本机经 STUN 建立数据通道并完成会话加载；尚未在不同网络（移动网络 ⇄ 家庭宽带）的真机间验证穿透成功率。两端都在对称型 NAT 后时无法直连，会回退中转（未部署 TURN）。
 - Android：模拟器（API 34）上验证安装、更新横幅、应用内更新全流程；真机未测。iOS 未在真机测试。
+- 语音：Chrome（以 WAV 文件模拟麦克风）⇄ 本地中转 ⇄ 真实插件识别模块全流程通过；识别模块在 DSH 自带的 Electron 44 / Node 24 运行时中验证。尚未在手机真机上录音测试；朗读回复只做了文本处理的单元测试。识别模型只针对普通话，中英混说时英文单词识别较差，也不加标点（停顿处补逗号）。
 - 工具审批卡片（`approval/request`）的代码路径与提问相同，但未在真实审批策略下触发验证。
 
 更多实现细节：[docs/dsh-remote-api.md](docs/dsh-remote-api.md)（DSH 接口）、[design/icon/README.md](design/icon/README.md)（图标）。
