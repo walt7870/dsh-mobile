@@ -11,8 +11,14 @@ import {BASE, api} from './api';
 export type Transport = 'relay' | 'p2p';
 
 const P2P_KEY = 'dshm:p2p';
-const P2P_SETUP_MS = 12_000;
-const P2P_RETRY_MS = [15_000, 60_000, 300_000];
+/** Same window the computer gives a new direct link before it gives up on it. */
+const P2P_SETUP_MS = 20_000;
+/** Direct is preferred: after a failed attempt try again soon, and keep trying at least once a minute. */
+const P2P_RETRY_MS = [3_000, 10_000, 30_000, 60_000];
+/** A direct link that was working and dropped (e.g. Wi-Fi ⇄ mobile data) is re-tried almost at once. */
+const P2P_REOPEN_MS = 1_000;
+/** How long a direct link may stay 'disconnected' before calls move back to the relay. */
+const P2P_LOST_MS = 4_000;
 
 /** Point-to-point is on unless the user turned it off (account page) or the browser lacks WebRTC. */
 export function p2pPreferred(): boolean {
@@ -105,6 +111,7 @@ export class DeviceLink {
     this.connect();
     document.addEventListener('visibilitychange', this.onVisible);
     window.addEventListener('online', this.onVisible);
+    (navigator as any).connection?.addEventListener?.('change', this.onNetworkChange);
   }
 
   subscribe(listener: Listener): () => void {
@@ -174,6 +181,7 @@ export class DeviceLink {
     clearInterval(this.ping);
     document.removeEventListener('visibilitychange', this.onVisible);
     window.removeEventListener('online', this.onVisible);
+    (navigator as any).connection?.removeEventListener?.('change', this.onNetworkChange);
     this.stopP2P(false);
     this.ws?.close(1000);
     this.failAll(new RemoteError('link/closed', '连接已关闭'));
@@ -241,8 +249,30 @@ export class DeviceLink {
   }
 
   private readonly onVisible = () => {
-    if (document.visibilityState === 'visible' && (this.status === 'offline' || this.status === 'connecting')) this.reconnect();
+    if (document.visibilityState !== 'visible') return;
+    if (this.status === 'offline' || this.status === 'connecting') this.reconnect();
+    else this.preferDirect();
   };
+
+  private netType: string | undefined = (navigator as any).connection?.type;
+
+  /**
+   * The phone switched networks (Wi-Fi ⇄ mobile data): a direct link that rode the old network is
+   * dead, and one may now be possible where it was not. Bandwidth estimate updates fire the same
+   * event, so only a change of network type counts.
+   */
+  private readonly onNetworkChange = () => {
+    const type: string | undefined = (navigator as any).connection?.type;
+    if (type === this.netType) return;
+    this.netType = type;
+    if (this.transport === 'p2p') this.stopP2P(true); // reopens on the new network in about a second
+    else this.preferDirect();
+  };
+
+  /** On the relay while a direct link might work: try now instead of waiting out the backoff. */
+  private preferDirect(): void {
+    if (this.status === 'online' && this.transport === 'relay' && !this.p2pTrying && p2pPreferred()) this.retryP2P();
+  }
 
   private setStatus(status: LinkStatus): void {
     this.status = status;
@@ -389,8 +419,15 @@ export class DeviceLink {
       pc.onicecandidate = e => {
         if (e.candidate && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({t: 'p2p.ice', candidate: e.candidate.toJSON()}));
       };
+      // 'failed' can take ~30 s to arrive after the network goes away; 'disconnected' shows within a
+      // few seconds. Give it a moment to recover on its own, then fall back and reconnect.
+      let lost: number | undefined;
       pc.onconnectionstatechange = () => {
-        if ((pc.connectionState === 'failed' || pc.connectionState === 'closed') && this.pc === pc) this.stopP2P(true);
+        if (this.pc !== pc) return;
+        const state = pc.connectionState;
+        if (state === 'failed' || state === 'closed') this.stopP2P(true);
+        else if (state === 'disconnected') lost ??= window.setTimeout(() => this.pc === pc && pc.connectionState !== 'connected' && this.stopP2P(true), P2P_LOST_MS);
+        else if (state === 'connected') lost = (clearTimeout(lost), undefined);
       };
       dc.onopen = () => {
         clearTimeout(setup);
@@ -400,7 +437,8 @@ export class DeviceLink {
         this.p2pRetryAt = undefined;
         this.setTransport('p2p');
       };
-      dc.onclose = () => {
+      // The computer's WebRTC stack never finishes a channel close, so 'closing' is as good as closed.
+      dc.onclose = dc.onclosing = () => {
         if (this.pc === pc) this.stopP2P(true);
       };
       dc.onmessage = e => {
@@ -439,6 +477,7 @@ export class DeviceLink {
       }
       if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({t: 'p2p.close'}));
     }
+    const wasOpen = this.transport === 'p2p';
     if (this.transport === 'p2p') {
       const moved = [...this.streams.entries()].filter(([, s]) => s.via === 'p2p');
       for (const [sid, s] of moved) {
@@ -452,8 +491,9 @@ export class DeviceLink {
     this.p2pTrying = false;
     this.p2pRetryAt = undefined;
     if (retry && !this.closed) {
-      const delay = P2P_RETRY_MS[Math.min(this.p2pFailures, P2P_RETRY_MS.length - 1)]!;
-      this.p2pFailures += 1;
+      if (wasOpen) this.p2pFailures = 0;
+      const delay = wasOpen ? P2P_REOPEN_MS : P2P_RETRY_MS[Math.min(this.p2pFailures, P2P_RETRY_MS.length - 1)]!;
+      if (!wasOpen) this.p2pFailures += 1;
       this.p2pRetryAt = Date.now() + delay;
       this.p2pFailedBy = by;
       this.p2pTimer = window.setTimeout(() => {

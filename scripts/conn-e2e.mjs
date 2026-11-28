@@ -57,12 +57,26 @@ const browser = await chromium.launch({
 });
 const ctx = await browser.newContext({colorScheme: process.env.DARK ? 'dark' : 'light', viewport: {width: 390, height: 844}, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'zh-CN'});
 await ctx.addCookies([{name: cookie.split('=')[0], value: cookie.split('=').slice(1).join('='), url: origin}]);
-// P2P_FAIL=1: neither side learns the other's ICE candidates (signaled or inside the SDP), so the direct channel cannot open
+// P2P_FAIL=1: neither side learns the other's ICE candidates (signaled or inside the SDP), so the
+// direct channel cannot open. P2P_FAIL=once: only the first attempt is blocked.
+// Sockets are kept in window.__ws so a test can make the computer drop a working direct link.
+await ctx.addInitScript(() => {
+  const send = WebSocket.prototype.send;
+  window.__ws = [];
+  WebSocket.prototype.send = function (data) {
+    if (!window.__ws.includes(this)) window.__ws.push(this);
+    return send.call(this, data);
+  };
+});
 if (process.env.P2P_FAIL) {
-  await ctx.addInitScript(() => {
+  await ctx.addInitScript(once => {
+    let offers = 0;
+    const blocked = () => !once || offers <= 1;
     const send = WebSocket.prototype.send;
     const strip = sdp => sdp.replace(/a=candidate:[^\r\n]*\r?\n/g, '');
     WebSocket.prototype.send = function (data) {
+      if (typeof data === 'string' && data.includes('"p2p.offer"')) offers += 1;
+      if (!blocked()) return send.call(this, data);
       if (typeof data === 'string' && data.includes('"p2p.ice"')) return;
       if (typeof data === 'string' && data.includes('"p2p.offer"')) {
         const frame = JSON.parse(data);
@@ -71,12 +85,15 @@ if (process.env.P2P_FAIL) {
       }
       return send.call(this, data);
     };
-    RTCPeerConnection.prototype.addIceCandidate = async () => undefined;
+    const addIce = RTCPeerConnection.prototype.addIceCandidate;
+    RTCPeerConnection.prototype.addIceCandidate = function (c) {
+      return blocked() ? Promise.resolve() : addIce.call(this, c);
+    };
     const setRemote = RTCPeerConnection.prototype.setRemoteDescription;
     RTCPeerConnection.prototype.setRemoteDescription = function (d) {
-      return setRemote.call(this, d?.sdp ? {type: d.type, sdp: strip(d.sdp)} : d);
+      return setRemote.call(this, blocked() && d?.sdp ? {type: d.type, sdp: strip(d.sdp)} : d);
     };
-  });
+  }, process.env.P2P_FAIL === 'once');
 }
 const page = await ctx.newPage();
 const errors = [];
@@ -101,6 +118,15 @@ if (process.env.P2P_FAIL) {
     await page.waitForTimeout(200);
   }
   console.log('badge sequence when direct fails:', seen.join(' → '), `(${Date.now() - t} ms)`);
+  if (process.env.P2P_FAIL === 'once') {
+    const t2 = Date.now();
+    await page.waitForFunction(() => document.querySelector('.chat .via')?.textContent === '直连', null, {timeout: 30000});
+    console.log('recovered to direct on its own after', Date.now() - t2, 'ms');
+    console.log('page errors', JSON.stringify(errors));
+    await browser.close();
+    cleanup();
+    process.exit(0);
+  }
   await page.click('.chat .via');
   await page.waitForTimeout(1500);
   console.log('failed note:', await page.$eval('.conn-note', el => el.textContent));
@@ -132,6 +158,15 @@ console.log('direct sheet:', await page.$eval('.conn-facts', el => el.innerText.
 await page.waitForTimeout(500);
 await shot('conn-2-sheet-direct');
 await page.keyboard.press('Escape');
+
+// 1b) the computer drops a working direct link: back on direct within a few seconds, session still live
+await page.waitForTimeout(600);
+await page.evaluate(() => window.__ws.filter(w => w.readyState === 1).at(-1).send(JSON.stringify({t: 'p2p.close'})));
+const tDrop = Date.now();
+await page.waitForFunction(() => document.querySelector('.chat .via')?.textContent !== '直连', null, {timeout: 40000});
+console.log('noticed the drop after', Date.now() - tDrop, 'ms');
+await page.waitForFunction(() => document.querySelector('.chat .via')?.textContent === '直连', null, {timeout: 25000});
+console.log('direct again after a drop in', Date.now() - tDrop, 'ms; messages shown:', await page.$$eval('.msg-assistant', els => els.length));
 
 // 2) direct connections turned off → 经服务器
 await page.evaluate(() => localStorage.setItem('dshm:p2p', '0'));
