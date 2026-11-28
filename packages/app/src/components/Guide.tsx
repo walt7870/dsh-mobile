@@ -355,6 +355,12 @@ export function Faq() {
         <p>不会。服务器只保存账号、电脑名称和凭据的哈希值，会话内容只在传输时经过。</p>
       </details>
       <details class="faq">
+        <summary>标题下的「直连」和「经服务器」是什么意思？</summary>
+        <p>
+          「直连」：手机和电脑之间直接传输，会话和语音不经过服务器，通常也更快。「经服务器」：两端的网络打不通（常见于手机流量和公司网络之间），或你在账号页关闭了直连，这时数据经服务器转发（两段传输都加密，服务器不保存），功能完全一样。点这个标记可以看到线路（同一局域网或公网）、延迟和原因；直连失败后会自动再试，也可以点「立即重试直连」。
+        </p>
+      </details>
+      <details class="faq">
         <summary>如何卸载插件？</summary>
         <p>
           在 DSH 里运行 <code>/mobile forget</code>，再从 <code>~/.dsh/profiles/desktop/package.json</code> 删除 <code>dsh-mobile-bridge</code>（安装时留有备份），重启 DSH。

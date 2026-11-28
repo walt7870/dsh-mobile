@@ -36,6 +36,17 @@ function getIceServers(): Promise<IceServer[]> {
   return iceServers;
 }
 
+/** Where the direct channel stands, for the connection indicator. */
+export type P2PPhase = 'off' | 'unsupported' | 'trying' | 'open' | 'failed' | 'idle';
+
+/** What the connection details sheet shows: the route of the direct channel and a round trip. */
+export interface PathDetails {
+  /** lan: both ends on the same network; internet: through NAT hole punching; turn: through a TURN server. */
+  route?: 'lan' | 'internet' | 'turn';
+  /** Direct: phone ⇄ computer. Relay: phone ⇄ server only. */
+  rttMs?: number;
+}
+
 export type LinkStatus = 'connecting' | 'online' | 'desktop-offline' | 'offline' | 'unauthorized' | 'removed';
 
 export class RemoteError extends Error {
@@ -71,6 +82,12 @@ export class DeviceLink {
   private dc: RTCDataChannel | undefined;
   private p2pTimer: number | undefined;
   private p2pFailures = 0;
+  private p2pTrying = false;
+  /** When the next automatic attempt is due after a failed one. */
+  p2pRetryAt: number | undefined;
+  /** Why the last attempt failed: the network, or the computer declined it. */
+  p2pFailedBy: 'network' | 'desktop' = 'network';
+  private pongWaiters: (() => void)[] = [];
   private readonly joiner = new Reassembler();
   device: DeviceInfo | null = null;
   user: PublicUser | null = null;
@@ -93,6 +110,62 @@ export class DeviceLink {
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  get p2pPhase(): P2PPhase {
+    if (typeof RTCPeerConnection === 'undefined') return 'unsupported';
+    if (!p2pPreferred()) return 'off';
+    if (this.transport === 'p2p') return 'open';
+    if (this.status !== 'online') return 'idle';
+    if (this.p2pTrying) return 'trying';
+    return this.p2pRetryAt ? 'failed' : 'idle';
+  }
+
+  /** Try the direct channel again now instead of waiting for the next automatic attempt. */
+  retryP2P(): void {
+    if (this.transport === 'p2p' || this.p2pTrying) return;
+    clearTimeout(this.p2pTimer);
+    this.p2pRetryAt = undefined;
+    this.p2pFailures = 0;
+    this.startP2P();
+    this.notify();
+  }
+
+  /** Route and round trip of the current path, read when the details are shown. */
+  async pathDetails(): Promise<PathDetails> {
+    if (this.transport === 'p2p' && this.pc) {
+      try {
+        const stats = await this.pc.getStats();
+        let pair: any;
+        stats.forEach((v: any) => {
+          if (v.type === 'transport' && v.selectedCandidatePairId) pair = stats.get(v.selectedCandidatePairId);
+        });
+        if (!pair) stats.forEach((v: any) => v.type === 'candidate-pair' && v.state === 'succeeded' && (v.nominated || !pair) && (pair = v));
+        if (!pair) return {};
+        const local = stats.get(pair.localCandidateId)?.candidateType;
+        const remote = stats.get(pair.remoteCandidateId)?.candidateType;
+        const route = local === 'relay' || remote === 'relay' ? 'turn' : local === 'host' && remote === 'host' ? 'lan' : 'internet';
+        return {route, rttMs: typeof pair.currentRoundTripTime === 'number' ? Math.round(pair.currentRoundTripTime * 1000) : undefined};
+      } catch {
+        return {};
+      }
+    }
+    const ws = this.ws;
+    if (this.status !== 'online' || ws?.readyState !== WebSocket.OPEN) return {};
+    const start = performance.now();
+    const ok = await new Promise<boolean>(resolve => {
+      const timer = window.setTimeout(() => resolve(false), 5000);
+      this.pongWaiters.push(() => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+      ws.send('{"t":"ping"}');
+    });
+    return ok ? {rttMs: Math.round(performance.now() - start)} : {};
+  }
+
+  private notify(): void {
+    for (const l of this.listeners) l();
   }
 
   dispose(): void {
@@ -257,7 +330,7 @@ export class DeviceLink {
         if (frame.candidate?.candidate) void this.pc?.addIceCandidate(frame.candidate).catch(() => undefined);
         return;
       case 'p2p.unavailable':
-        this.stopP2P(true);
+        this.stopP2P(true, 'desktop');
         return;
       case 'rpc.result': {
         const call = this.calls.get(frame.id);
@@ -282,8 +355,12 @@ export class DeviceLink {
         s?.onEnd(toError(frame.error));
         return;
       }
-      case 'pong':
+      case 'pong': {
+        const waiters = this.pongWaiters;
+        this.pongWaiters = [];
+        for (const w of waiters) w();
         return;
+      }
     }
   }
 
@@ -302,6 +379,8 @@ export class DeviceLink {
         return;
       }
       this.pc = pc;
+      this.p2pTrying = true;
+      this.notify();
       const dc = pc.createDataChannel(P2P_CHANNEL, {ordered: true});
       this.dc = dc;
       const setup = window.setTimeout(() => {
@@ -317,6 +396,8 @@ export class DeviceLink {
         clearTimeout(setup);
         if (this.pc !== pc) return;
         this.p2pFailures = 0;
+        this.p2pTrying = false;
+        this.p2pRetryAt = undefined;
         this.setTransport('p2p');
       };
       dc.onclose = () => {
@@ -344,7 +425,7 @@ export class DeviceLink {
   }
 
   /** Close the direct channel; streams that ran over it end so their owners reopen them on the relay. */
-  stopP2P(retry: boolean): void {
+  stopP2P(retry: boolean, by: 'network' | 'desktop' = 'network'): void {
     const pc = this.pc;
     this.pc = undefined;
     const dc = this.dc;
@@ -367,11 +448,20 @@ export class DeviceLink {
       this.setTransport('relay');
     }
     clearTimeout(this.p2pTimer);
+    const wasTrying = this.p2pTrying;
+    this.p2pTrying = false;
+    this.p2pRetryAt = undefined;
     if (retry && !this.closed) {
       const delay = P2P_RETRY_MS[Math.min(this.p2pFailures, P2P_RETRY_MS.length - 1)]!;
       this.p2pFailures += 1;
-      this.p2pTimer = window.setTimeout(() => this.startP2P(), delay);
+      this.p2pRetryAt = Date.now() + delay;
+      this.p2pFailedBy = by;
+      this.p2pTimer = window.setTimeout(() => {
+        this.p2pRetryAt = undefined;
+        this.startP2P();
+      }, delay);
     }
+    if (wasTrying || retry) this.notify();
   }
 
   private setTransport(t: Transport): void {

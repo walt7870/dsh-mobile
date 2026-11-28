@@ -137,17 +137,21 @@ html.pf-android .landing .btn.primary-on-android { background: var(--accent); bo
 .landing .dg-n { font-size: 13px; fill: var(--accent); text-anchor: middle; font-weight: 600; }
 .landing .dg-line { stroke: var(--text-3); stroke-width: 1.6; }
 .landing .dg-arrow { fill: var(--text-3); }
+.landing .dg-arrow.accent { fill: var(--accent); }
+.landing .dg-direct { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 7 5; }
+.landing .dg-pill { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
 .landing .flow { display: none; list-style: none; margin: 0; padding: 0; }
 @media (max-width: 680px) {
   .landing .diagram { padding: 16px; }
   .landing .diagram svg { display: none; }
   .landing .flow { display: grid; }
-  .landing .flow li:not(.flow-link) { border: 1.5px solid var(--line-strong); border-radius: 10px; padding: 12px 14px; background: var(--bg); display: grid; }
+  .landing .flow li:not(.flow-link):not(.flow-note) { border: 1.5px solid var(--line-strong); border-radius: 10px; padding: 12px 14px; background: var(--bg); display: grid; }
   .landing .flow li.accent { border-color: var(--accent); background: var(--accent-soft); }
   .landing .flow b { font-size: 16px; }
   .landing .flow span { font-size: 14px; color: var(--text-2); }
   .landing .flow-link { text-align: center; font-size: 13px; color: var(--text-3); padding: 8px 0; }
   .landing .flow-link::before { content: '↕ '; }
+  .landing .flow-note { margin-top: 10px; padding: 10px 14px; border: 1.5px dashed var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 14px; }
 }
 
 /* download */

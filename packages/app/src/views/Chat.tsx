@@ -1,3 +1,4 @@
+import {ConnectionBadge} from '../components/Connection';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'preact/hooks';
 import type {ComponentChildren, VNode} from 'preact';
 import {ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleSlash, LoaderCircle, ShieldQuestion, Square, Volume2} from 'lucide-preact';
@@ -175,7 +176,8 @@ export function Chat(props: {deviceId: string; sessionId: string}) {
         sub={
           <>
             <span class={`dot ${running ? 'busy' : online ? 'on' : ''}`} />
-            {!online ? statusText(desktop) : running ? '正在运行' : folderOf(desktop, props.sessionId) ?? (desktop.link.device?.name ?? '电脑')}
+            <span class="sub-text">{!online ? statusText(desktop) : running ? '正在运行' : folderOf(desktop, props.sessionId) ?? (desktop.link.device?.name ?? '电脑')}</span>
+            <ConnectionBadge link={desktop.link} />
           </>
         }
       />

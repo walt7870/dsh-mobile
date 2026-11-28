@@ -6,6 +6,7 @@
  * - New session: the folder's own "+" or the floating button (choose a folder in a sheet).
  * - Search filters titles across folders and opens every folder with a match.
  */
+import {ConnectionBadge} from '../components/Connection';
 import {useEffect, useState} from 'preact/hooks';
 import {ChevronDown, CircleHelp, Folder, LaptopMinimal, Pin, Plus, RefreshCw, Search, UserRound, WifiOff, X} from 'lucide-preact';
 import {desktopFor, type Desktop, type SessionRow, type Workspace} from '../lib/desktop';
@@ -230,7 +231,7 @@ export function Sessions(props: {deviceId: string}) {
             <>
               <span class={`dot ${online ? 'on' : ''}`} />
               {statusText(desktop)}
-              {online ? <span class={`via ${desktop.link.transport}`}>{desktop.link.transport === 'p2p' ? '直连' : '经服务器'}</span> : null}
+              <ConnectionBadge link={desktop.link} />
             </>
           }
           actions={

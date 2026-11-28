@@ -142,7 +142,7 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
 
         <section id="how" class="section tint">
           <div class="wrap">
-            <SectionHead eyebrow="工作原理" title="手机直接驱动电脑上的 DSH" lede="电脑上的插件主动连到中转服务；手机登录同一账号后，经中转调用电脑上 DSH 自己的接口。" />
+            <SectionHead eyebrow="工作原理" title="手机直接驱动电脑上的 DSH" lede="手机登录同一账号后，调用电脑上 DSH 自己的接口：两端能互相连通时点对点直接传输，否则经中转服务转发。" />
             <Diagram />
             <div class="cards cards-3 plain">
               <div class="point">
@@ -150,12 +150,12 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
                 <p>插件在 DSH 内部以「另一个窗口」的身份调用会话、工作区和事件接口，两端读写的是同一批数据。</p>
               </div>
               <div class="point">
-                <h3>中转只转发</h3>
-                <p>中转服务负责账号、配对和按账号转发消息，不解析、不保存会话内容。</p>
+                <h3>能直连就直连</h3>
+                <p>同一 Wi-Fi 或网络允许打洞时，手机和电脑直接传输，不经过服务器；打不通自动改走服务器，功能不变。标题下的「直连 / 经服务器」标记显示当前走哪条路。</p>
               </div>
               <div class="point">
-                <h3>离线自动重连</h3>
-                <p>电脑离线时手机显示上次在线时间；电脑上的 DSH 打开后自动重连，手机无需操作。</p>
+                <h3>服务器不存会话</h3>
+                <p>服务器负责账号、配对和交换直连信息；经服务器时只做转发，两段传输都加密，不保存会话内容。电脑离线后重新打开 DSH 会自动重连。</p>
               </div>
             </div>
           </div>
@@ -565,44 +565,55 @@ function PhoneMock() {
 function Diagram() {
   return (
     <figure class="diagram">
-      <svg viewBox="0 0 880 210" role="img" aria-labelledby="dg-t dg-d">
+      <svg viewBox="0 0 880 282" role="img" aria-labelledby="dg-t dg-d">
         <title id="dg-t">连接示意</title>
-        <desc id="dg-d">手机通过 HTTPS 和 WebSocket 连到中转服务，中转服务与电脑上的 DSH 插件保持一条由电脑发起的长连接，插件在 DSH 内部调用会话接口。</desc>
+        <desc id="dg-d">
+          电脑上的插件主动连到中转服务，手机通过 HTTPS 和 WebSocket 连到中转服务，用于登录、配对和交换直连信息；两端能互相连通时，手机与电脑之间建立点对点直连，会话数据不经过服务器，打不通时经中转服务转发。
+        </desc>
         <defs>
           <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0 0L10 5L0 10z" class="dg-arrow" />
           </marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" class="dg-arrow accent" />
+          </marker>
         </defs>
-        <rect x="10" y="50" width="200" height="110" rx="8" class="dg-box" />
-        <text x="110" y="95" class="dg-h">手机</text>
-        <text x="110" y="122" class="dg-s">DSH 随行 App</text>
-        <rect x="340" y="50" width="200" height="110" rx="8" class="dg-box accent" />
-        <text x="440" y="95" class="dg-h">中转服务</text>
-        <text x="440" y="122" class="dg-s">账号 · 配对 · 转发</text>
-        <rect x="670" y="50" width="200" height="110" rx="8" class="dg-box" />
-        <text x="770" y="95" class="dg-h">电脑上的 DSH</text>
-        <text x="770" y="122" class="dg-s">dsh-mobile-bridge 插件</text>
-        <line x1="214" y1="105" x2="334" y2="105" class="dg-line" marker-start="url(#ar)" marker-end="url(#ar)" />
-        <text x="274" y="92" class="dg-l">HTTPS · 登录</text>
-        <line x1="546" y1="105" x2="666" y2="105" class="dg-line" marker-start="url(#ar)" marker-end="url(#ar)" />
-        <text x="606" y="92" class="dg-l">电脑发起的连接</text>
-        <text x="606" y="190" class="dg-n">电脑不对外开放任何端口</text>
+        <path d="M110 186V222Q110 236 124 236H756Q770 236 770 222V186" class="dg-direct" marker-start="url(#ara)" marker-end="url(#ara)" />
+        <rect x="270" y="222" width="340" height="28" rx="14" class="dg-pill" />
+        <text x="440" y="241" class="dg-n">点对点直连 · 能打通时数据不经过服务器</text>
+        <text x="440" y="272" class="dg-l">打不通时自动改走上面的服务器</text>
+        <rect x="10" y="90" width="200" height="96" rx="8" class="dg-box" />
+        <text x="110" y="132" class="dg-h">手机</text>
+        <text x="110" y="158" class="dg-s">DSH 随行 App</text>
+        <rect x="340" y="20" width="200" height="116" rx="8" class="dg-box" />
+        <text x="440" y="62" class="dg-h">中转服务</text>
+        <text x="440" y="88" class="dg-s">账号 · 配对 · 交换直连信息</text>
+        <text x="440" y="112" class="dg-s">打不通时转发</text>
+        <rect x="670" y="90" width="200" height="96" rx="8" class="dg-box" />
+        <text x="770" y="132" class="dg-h">电脑上的 DSH</text>
+        <text x="770" y="158" class="dg-s">dsh-mobile-bridge 插件</text>
+        <line x1="214" y1="113" x2="336" y2="113" class="dg-line" marker-start="url(#ar)" marker-end="url(#ar)" />
+        <text x="275" y="102" class="dg-l">HTTPS · WSS</text>
+        <line x1="544" y1="113" x2="666" y2="113" class="dg-line" marker-start="url(#ar)" marker-end="url(#ar)" />
+        <text x="605" y="102" class="dg-l">电脑主动连出</text>
+        <text x="605" y="134" class="dg-l">不开放端口</text>
       </svg>
       <ol class="flow" aria-hidden="true">
         <li>
           <b>手机</b>
           <span>DSH 随行 App</span>
         </li>
-        <li class="flow-link">HTTPS · 登录</li>
-        <li class="accent">
+        <li class="flow-link">HTTPS · WSS</li>
+        <li>
           <b>中转服务</b>
-          <span>账号 · 配对 · 转发</span>
+          <span>账号 · 配对 · 交换直连信息，打不通时转发</span>
         </li>
-        <li class="flow-link">电脑发起的连接（电脑不对外开放端口）</li>
+        <li class="flow-link">电脑主动连出（不开放端口）</li>
         <li>
           <b>电脑上的 DSH</b>
           <span>dsh-mobile-bridge 插件</span>
         </li>
+        <li class="flow-note">能互相连通时，手机与电脑点对点直连，会话数据不经过服务器。</li>
       </ol>
     </figure>
   );

@@ -1,4 +1,4 @@
-import type {ComponentChildren} from 'preact';
+import {render, type ComponentChildren} from 'preact';
 import {useEffect, useRef} from 'preact/hooks';
 import {AlertCircle, ChevronLeft, Info, TriangleAlert} from 'lucide-preact';
 
@@ -87,4 +87,22 @@ export function relativeTime(time: number | null | undefined): string {
   if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`;
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`;
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/** Renders its children at the end of <body>, out of clipping or stacking parents such as the header. */
+export function Portal(props: {children: ComponentChildren}) {
+  const host = useRef<HTMLDivElement | null>(null);
+  host.current ??= document.createElement('div');
+  useEffect(() => {
+    const el = host.current!;
+    document.body.appendChild(el);
+    return () => {
+      render(null, el);
+      el.remove();
+    };
+  }, []);
+  useEffect(() => {
+    render(<>{props.children}</>, host.current!);
+  });
+  return null;
 }

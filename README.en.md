@@ -33,6 +33,11 @@ Live: <https://www.niuwancheng.cn/dsh/> (the website and the app are one page; A
 
 - **What the server does**: accounts, pairing, per-account forwarding, and exchanging WebRTC connection details (signaling). Two devices on the internet need at least one place they can both reach to find each other the first time, so "no server at all" is not possible; once the direct channel is up, session data no longer passes through the server.
 - **No open ports on the computer**: the plugin dials out to the relay; the direct channel uses STUN hole punching (and the local network when both are on it).
+- **Switching between direct and relay**: once the phone is connected to the relay and the computer is online, the phone starts setting up a WebRTC data channel (12 s timeout) while requests keep flowing through the relay. When the channel opens, new requests and subscriptions move to it and open session subscriptions are re-established on it. If the direct channel drops or fails, traffic returns to the relay and another attempt follows after 15 s, 1 min and 5 min. Both paths carry the same frames (long frames are split into 32,000-character pieces on the data channel), so every feature works on either.
+- **The app shows which path is in use**: the computer and session headers carry a "直连 (direct) / 正在直连… (connecting directly) / 经服务器 (via server)" badge. Tapping it shows:
+  - Route: same local network, direct over the internet (NAT traversal), or through TURN, read from the candidate pair WebRTC selected.
+  - Round trip: phone ⇄ computer when direct, phone ⇄ server when relayed.
+  - Why it is relayed: direct turned off, browser without WebRTC, networks that cannot reach each other, or the computer declined (too many direct links or an old plugin), with a countdown to the next automatic attempt and a "retry now" button.
 - **Slim session payloads**: only the events the phone displays are sent. Duplicate streaming steps, model context and tool definitions are dropped, tool output is cut at 8000 characters, and WebSocket permessage-deflate is on. One page of history went from 208 KB to 87 KB on the wire.
 - **Fast first load**: prerendered at build time, split per page, startup requests issued in parallel early. On a simulated 4G phone the main content appears in 0.65 s instead of 1.3 s.
 - **Speech is recognized on the computer**: the phone downsamples the microphone to 16 kHz 16-bit mono and sends a frame every 200 ms over the direct channel or the relay (about 43 KB/s). The plugin runs [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (WebAssembly, no native dependencies) in a worker thread with the streaming Chinese model `streaming-zipformer-small-ctc-zh-int8` (26 MB), about 25× faster than real time, and streams the text back as you speak. The model is downloaded on first use to `~/.config/dsh-mobile/models/`, from the relay's mirror first and then Hugging Face, and checked against a pinned SHA-256. The worker (about 200 MB) is released after 10 idle minutes. The phone and the app need no model, and no third-party speech service is involved.
@@ -68,6 +73,7 @@ sequenceDiagram
 | Sent messages | Shown as "sending" right away, replaced by DSH's record once it lands |
 | Approvals and questions | Arrive on DSH's interaction stream; answering on either side clears both |
 | Disconnects | Automatic reconnect with backoff (at most every 15 s), then a fresh subscription and snapshot |
+| Switching direct ⇄ relay | Open session subscriptions are re-established on the new path and caught up from a snapshot |
 | Computer offline | The phone says the computer is offline; what is already loaded stays readable, sending is disabled; no offline cache on the phone |
 
 The protocol lives in `packages/protocol`; the DSH 0.2.x internal API we rely on is documented (in Chinese) in [docs/dsh-remote-api.md](docs/dsh-remote-api.md).
@@ -85,7 +91,7 @@ The protocol lives in `packages/protocol`; the DSH 0.2.x internal API we rely on
 | `deploy/` | Deploy script, nginx location block, environment template |
 | `design/icon/` | Icon sources |
 | `docs/` | DSH internal API notes, README diagrams (`docs/images/`) |
-| `scripts/` | Build, screenshots, performance, end-to-end and peer-to-peer test doubles; `draw-architecture.mjs` draws the architecture diagram |
+| `scripts/` | Build, screenshots, performance, end-to-end and peer-to-peer test doubles; `conn-e2e.mjs` checks the connection badge; `draw-architecture.mjs` draws the architecture diagram |
 | `tests/` | vitest: relay integration tests, transcript building, payload slimming, chunking, speech text |
 
 ## Getting started
@@ -153,7 +159,7 @@ The domain `www.niuwancheng.cn/dsh` is written into `site/install.sh`, the plugi
 
 - Automated tests: relay (CSRF/origin, sign-up and sign-in, email codes, single-use pairing, forwarding, cross-account isolation, offline, device removal), transcript building, payload slimming, chunking, speech text cleanup.
 - Real DSH desktop 0.2.2-rc.1: message from the phone → DSH asks a question → answered on the phone, shown on the desktop in sync.
-- Direct connection: Chrome ⇄ plugin (werift) set up a data channel through STUN on one machine and loaded a session. Hole-punching success between real devices on different networks (mobile data ⇄ home broadband) has not been measured. When both ends are behind symmetric NAT the direct channel fails and the relay is used (no TURN deployed).
+- Direct connection: Chrome ⇄ plugin (werift) set up a data channel through STUN on one machine and loaded a session. The badge's four states (direct, connecting, relayed because direct is off, relayed after a failed attempt plus retry now) are checked in Chrome by `scripts/conn-e2e.mjs` (the failure is simulated by withholding ICE candidates). Hole-punching success between real devices on different networks (mobile data ⇄ home broadband) has not been measured. When both ends are behind symmetric NAT the direct channel fails and the relay is used (no TURN deployed).
 - Android: install, update banner and in-app update tested end to end on an emulator (API 34); not tested on a physical phone. iOS has not been tested on a device.
 - Voice: Chrome (WAV file as microphone) ⇄ local relay ⇄ the real plugin recognizer passes end to end; the recognizer was also run under DSH's bundled Electron 44 / Node 24. Not yet tested with a physical phone's microphone; read-aloud only has unit tests for its text handling. The model is for Mandarin only: English words in mixed speech come out poorly, and it adds no punctuation (a comma is inserted at each pause).
 - Approval cards (`approval/request`) share the code path with questions but have not been triggered under a real approval policy.
