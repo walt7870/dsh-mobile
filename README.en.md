@@ -1,0 +1,165 @@
+<p align="center"><img src="design/icon/dsh-mobile-icon.svg" width="96" height="96" alt="DSH Mobile"></p>
+
+# DSH Mobile (dsh-mobile)
+
+<p align="center"><a href="README.md">中文</a> · <b>English</b></p>
+
+Follow and continue your DeepSeek Harness (DSH) desktop sessions from your phone. Sessions, replies and tool calls stay in step with the desktop in real time. From the phone you can type or speak a message, start a session, stop the current run, approve actions and answer DSH's questions. Data goes peer-to-peer (WebRTC) when a direct connection is possible and falls back to the relay server otherwise.
+
+Live: <https://www.niuwancheng.cn/dsh/> (the website and the app are one page; Android gets an APK, iPhone uses Safari's "Add to Home Screen"). The interface is in Chinese.
+
+> DSH Mobile is a third-party plugin and mobile client for DeepSeek Harness. It is not an official DeepSeek product.
+
+## Features
+
+| | |
+| --- | --- |
+| Real-time sync | The phone reads and writes the very sessions the desktop DSH is using (the plugin calls DSH's own API as if it were another desktop window), not a copy |
+| Conversations | Send messages, start sessions; queue or interject while a run is going; stop the run at any time |
+| Voice | Speak a task: audio goes to your own computer, where the plugin recognizes it with a small offline model and text appears as you speak; optional auto-send after a pause; replies can be read aloud (the phone's own speech engine) |
+| Approvals and questions | DSH's approvals and `ask_user_question` prompts show up as cards on the phone; whichever side answers first wins |
+| Session list | Grouped by workspace folder, collapsible, long folders show the latest 5; search; running / waiting-for-you badges |
+| Reading | Each run's process (reasoning + tool calls) folds into one line; long messages fold; Markdown, tables, code blocks |
+| Accounts | Username and password sign-up (email code), Feishu sign-in (optional), several computers per account, removing a computer revokes it immediately |
+| Connection | Peer-to-peer WebRTC data channel first, automatic fallback to the relay |
+| Android app | WebView shell, so pages update without a new APK; the shell checks for and installs its own updates |
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-en-dark.svg">
+  <img src="docs/images/architecture-en-light.svg" alt="Architecture: the phone talks to the relay over HTTPS and WSS, the plugin on the computer dials out to the relay, and when both ends can reach each other data goes over a WebRTC peer-to-peer channel">
+</picture>
+
+- **What the server does**: accounts, pairing, per-account forwarding, and exchanging WebRTC connection details (signaling). Two devices on the internet need at least one place they can both reach to find each other the first time, so "no server at all" is not possible; once the direct channel is up, session data no longer passes through the server.
+- **No open ports on the computer**: the plugin dials out to the relay; the direct channel uses STUN hole punching (and the local network when both are on it).
+- **Slim session payloads**: only the events the phone displays are sent. Duplicate streaming steps, model context and tool definitions are dropped, tool output is cut at 8000 characters, and WebSocket permessage-deflate is on. One page of history went from 208 KB to 87 KB on the wire.
+- **Fast first load**: prerendered at build time, split per page, startup requests issued in parallel early. On a simulated 4G phone the main content appears in 0.65 s instead of 1.3 s.
+- **Speech is recognized on the computer**: the phone downsamples the microphone to 16 kHz 16-bit mono and sends a frame every 200 ms over the direct channel or the relay (about 43 KB/s). The plugin runs [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (WebAssembly, no native dependencies) in a worker thread with the streaming Chinese model `streaming-zipformer-small-ctc-zh-int8` (26 MB), about 25× faster than real time, and streams the text back as you speak. The model is downloaded on first use to `~/.config/dsh-mobile/models/`, from the relay's mirror first and then Hugging Face, and checked against a pinned SHA-256. The worker (about 200 MB) is released after 10 idle minutes. The phone and the app need no model, and no third-party speech service is involved.
+
+### How the data stays consistent
+
+The phone keeps no copy of the sessions. The plugin calls DSH's in-process API as another desktop window would, so the phone reads and writes the same data the desktop is using: there is nothing to merge and no conflicts. The relay stores accounts and devices only, never session content.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Phone
+    participant B as Plugin (computer)
+    participant D as DSH desktop
+    P->>B: Open a session: session/follow
+    B->>D: openWireStream (the same API a desktop window uses)
+    D-->>P: Snapshot: recent messages + current sequence + reply in progress
+    loop While the session runs
+        D-->>P: New events (messages, tool calls, status)
+        D-->>P: Streaming reply chunks (shown live, replaced by the final record)
+    end
+    P->>B: Send / stop / answer approvals and questions
+    B->>D: dispatchRpc
+    Note over P,D: Actions taken on the desktop reach the phone through the same event stream
+    P--xB: Disconnect (network change, app in background)
+    P->>B: Reconnect, subscribe again, catch up from a fresh snapshot: nothing lost or repeated
+```
+
+| What | Where it comes from |
+| --- | --- |
+| Session list | `session/list` once, then DSH's `$events`; re-read when a session is added, removed, or changes status or title |
+| Session content | `session/follow`: a snapshot, then events pushed one by one; older history is paged by sequence number when scrolling up (`session/events`) |
+| Sent messages | Shown as "sending" right away, replaced by DSH's record once it lands |
+| Approvals and questions | Arrive on DSH's interaction stream; answering on either side clears both |
+| Disconnects | Automatic reconnect with backoff (at most every 15 s), then a fresh subscription and snapshot |
+| Computer offline | The phone says the computer is offline; what is already loaded stays readable, sending is disabled; no offline cache on the phone |
+
+The protocol lives in `packages/protocol`; the DSH 0.2.x internal API we rely on is documented (in Chinese) in [docs/dsh-remote-api.md](docs/dsh-remote-api.md).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `packages/protocol` | `dsh-mobile.v1` frames, the allowlist of DSH namespaces the phone may call, payload slimming, WebRTC signaling and chunking |
+| `packages/bridge` | DSH plugin `dsh-mobile-bridge`: `/mobile pair <code> \| status \| on \| off \| forget`; relay connection and WebRTC ([werift](https://github.com/shinyoshiaki/werift-webrtc), pure TypeScript, bundled into one file); speech recognition (`asr.ts` + `asr-worker.ts`, sherpa-onnx WebAssembly) |
+| `packages/relay` | Relay server (Node 24, one file, `node:sqlite`, no native dependencies): accounts, email verification, Feishu OAuth, pairing, WebSocket forwarding, static pages |
+| `packages/app` | Vite + Preact web app (PWA), which is also the home page (prerendered at build time) |
+| `android/` | Android shell app; `build.sh` needs no Gradle (javac → d8 → aapt2 → apksigner) |
+| `site/install.sh` | One-line installer for the desktop plugin |
+| `deploy/` | Deploy script, nginx location block, environment template |
+| `design/icon/` | Icon sources |
+| `docs/` | DSH internal API notes, README diagrams (`docs/images/`) |
+| `scripts/` | Build, screenshots, performance, end-to-end and peer-to-peer test doubles; `draw-architecture.mjs` draws the architecture diagram |
+| `tests/` | vitest: relay integration tests, transcript building, payload slimming, chunking, speech text |
+
+## Getting started
+
+1. Open the site on your phone, download the Android app or use "Add to Home Screen" on iPhone, then sign up and sign in.
+2. Install the plugin on your computer (macOS / Linux, DSH desktop 0.2.x):
+   ```bash
+   curl -fsSL https://www.niuwancheng.cn/dsh/install.sh | bash
+   ```
+   The script puts the plugin in `~/.dsh/plugins/dsh-mobile-bridge`, adds it to DSH's desktop profile (after a backup), and restarts DSH. On Windows, download the plugin package and follow the steps on the page.
+3. In the app, tap "Add computer" to get a pairing code, then send `/mobile pair <code>` in any DSH session.
+
+## Development
+
+```bash
+pnpm install
+pnpm test                                  # vitest
+pnpm typecheck && (cd packages/app && pnpm exec tsc --noEmit -p .)
+node scripts/build-static.mjs              # web app (with prerendered home), plugin package, APK, manifest.json → static/web; relay → packages/relay/dist
+SKIP_APK=1 node scripts/build-static.mjs   # skip rebuilding the APK
+DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node packages/relay/dist/main.js
+node scripts/draw-architecture.mjs         # redraw docs/images/architecture-*.svg
+```
+
+- **Debugging the plugin locally**: add `"dsh-mobile-bridge": "link:<this repo>/packages/bridge"` to `dependencies` in `~/.dsh/profiles/desktop/package.json` and to `dsh.profile.bundles`; run `pnpm --filter dsh-mobile-bridge build` and restart DSH; `/mobile pair <code> http://127.0.0.1:18930/dsh/` connects to a local relay.
+- **Test doubles that need no real DSH**: `scripts/fake-device.mjs` (fixed sessions, for UI review); `scripts/p2p-harness.ts` (the real plugin connection code plus a fake DSH API, for browser ⇄ plugin WebRTC and voice); `scripts/voice-e2e.mjs` (local relay + the harness + Chrome with a WAV file as the microphone: model download from the mirror, live text, send, auto-send on pause); `scripts/asr-harness.ts` (the plugin's recognizer alone; runs under DSH's bundled Electron with `ELECTRON_RUN_AS_NODE=1`).
+- **Other scripts**: `probe.mjs` / `probe-live.mjs` call the DSH API through the relay; `shot-*.mjs` take screenshots; `perf.mjs` measures home page load; `e2e-ask.mjs` sends a message from the phone UI and answers a question; `dsh-command.mjs` types a command into the DSH window over the debugging port (start DSH with `--remote-debugging-port=9333`); `icons.mjs` renders icon bitmaps. Scripts that need an account read it from the `U` / `P` environment variables.
+
+## Deployment
+
+The relay is one Docker container (`node:24-alpine` running `main.js`), behind nginx / OpenResty for HTTPS, mounted under the site's `/dsh/` path.
+
+1. Create `/etc/dsh-mobile/relay.env` (mode 0600) on the server from [deploy/relay.env.example](deploy/relay.env.example):
+
+   | Variable | Meaning |
+   | --- | --- |
+   | `PUBLIC_ORIGIN`, `BASE_PATH` | Public address, e.g. `https://example.com` and `/dsh` |
+   | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | Email codes for sign-up; without `SMTP_HOST` email verification is off |
+   | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | Feishu custom app; redirect URL `{PUBLIC_ORIGIN}{BASE_PATH}/api/auth/feishu/callback` |
+   | `ICE_SERVERS` | Comma-separated `stun:` / `turn:` URLs; defaults to a built-in list (Xiaomi, Bilibili and Mango TV, which work in mainland China, plus Cloudflare and Google) |
+   | `ALLOW_REGISTER`, `TRUST_PROXY` | Whether sign-up is open; whether to trust the reverse proxy's client IP |
+
+2. Include [deploy/openresty-location.conf](deploy/openresty-location.conf) (with the WebSocket upgrade headers) in the site's server block, test the config and reload nginx.
+3. Speech model mirror (once): `DEPLOY_SSH=root@your-server deploy/deploy.sh models` puts the model in `/var/lib/dsh-mobile/models/` on the server, served by the relay at `/dsh/download/models/`. Without the mirror the plugin downloads from Hugging Face directly (slow from mainland China).
+4. Deploy: `DEPLOY_SSH=root@your-server deploy/deploy.sh` (build → upload to `/opt/dsh-mobile/releases/<time>` → switch `current` → restart the container → health check). After changing only the environment, use `deploy/deploy.sh restart`.
+
+The domain `www.niuwancheng.cn/dsh` is written into `site/install.sh`, the plugin's default relay address (`packages/bridge/src/store.ts`) and the Android shell (`android/src/.../MainActivity.java`, `Updater.java`); replace it there for your own deployment.
+
+## Android app
+
+- The shell loads the live `/dsh/` page, so page changes take effect on deploy; a new APK is only needed for icon, version or native changes.
+- Releasing: bump `versionCode` (+1) / `versionName` in `android/AndroidManifest.xml` and `BuildInfo.java`, write release notes in `android/release.json`, then deploy. `/dsh/download/manifest.json` carries the version, size and notes.
+- From 1.0.3: microphone (`WebChromeClient.onPermissionRequest` + `RECORD_AUDIO`, granted to this site's pages only) and read-aloud (system `TextToSpeech`, called from the page through `DSHApp.speak`). On older versions the page asks the user to update when they tap the microphone.
+- From 1.0.2: the app checks for updates on launch (at most every 6 hours; also from the account page), downloads in-app and hands the file to the system `PackageInstaller`. It does not use `DownloadManager`, which waits for a "validated" network that many phones sold in China (without Google's connectivity check) never report.
+- The signing key lives in `~/.config/dsh-mobile/android/` (created by the first `build.sh` run, not in the repo). With a new key, installed copies cannot be upgraded in place, so back it up.
+
+## Security
+
+- The phone has the same power as a DSH window on the computer, so the plugin only lets through the session, workspace, skills, file reference and approval/question namespaces (`ALLOWED_NAMESPACES`); plugin management, settings, terminals and the rest are refused on the computer.
+- Passwords use salted scrypt; login sessions and device credentials are stored as hashes only; state-changing endpoints require a custom header and check the origin; sign-in, sign-up, pairing and email codes are rate-limited; pairing codes are 8 characters, valid for 10 minutes, single use.
+- The direct channel is encrypted by WebRTC (DTLS); the relay connections use TLS. The relay does not store session content.
+- Known limitation: every phone connection uses the computer DSH's owner permissions; there are no per-device permission levels yet.
+
+## Verification and limitations
+
+- Automated tests: relay (CSRF/origin, sign-up and sign-in, email codes, single-use pairing, forwarding, cross-account isolation, offline, device removal), transcript building, payload slimming, chunking, speech text cleanup.
+- Real DSH desktop 0.2.2-rc.1: message from the phone → DSH asks a question → answered on the phone, shown on the desktop in sync.
+- Direct connection: Chrome ⇄ plugin (werift) set up a data channel through STUN on one machine and loaded a session. Hole-punching success between real devices on different networks (mobile data ⇄ home broadband) has not been measured. When both ends are behind symmetric NAT the direct channel fails and the relay is used (no TURN deployed).
+- Android: install, update banner and in-app update tested end to end on an emulator (API 34); not tested on a physical phone. iOS has not been tested on a device.
+- Voice: Chrome (WAV file as microphone) ⇄ local relay ⇄ the real plugin recognizer passes end to end; the recognizer was also run under DSH's bundled Electron 44 / Node 24. Not yet tested with a physical phone's microphone; read-aloud only has unit tests for its text handling. The model is for Mandarin only: English words in mixed speech come out poorly, and it adds no punctuation (a comma is inserted at each pause).
+- Approval cards (`approval/request`) share the code path with questions but have not been triggered under a real approval policy.
+
+More detail: [docs/dsh-remote-api.md](docs/dsh-remote-api.md) (DSH API), [design/icon/README.md](design/icon/README.md) (icon), both in Chinese.
+
+## License
+
+[MIT](LICENSE)

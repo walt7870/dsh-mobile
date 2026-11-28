@@ -2,6 +2,8 @@
 
 # DSH 随行（dsh-mobile）
 
+<p align="center"><b>中文</b> · <a href="README.en.md">English</a></p>
+
 在手机上查看和继续电脑上的 DeepSeek Harness（DSH）桌面版会话：会话、回复、工具调用和桌面端实时一致；可以打字或说话发消息、新建会话、停止本轮、批准操作、回答 DSH 的提问。能直连时数据走点对点（WebRTC），连不上自动改走服务器中转。
 
 线上体验：<https://www.niuwancheng.cn/dsh/>（官网与应用是同一个页面；Android 提供安装包，iPhone 用 Safari 添加到主屏幕）。
@@ -24,23 +26,50 @@
 
 ## 架构
 
-```
- 手机（网页 / Android App）                                  电脑上的 DSH 桌面版
- packages/app                                               packages/bridge（DSH 插件）
-     │                                                           │  DSH API Gateway（进程内）
-     │  ① HTTPS 登录、注册、配对                                   │  dispatchRpc / openWireStream
-     │  ② WSS 信令 + 兜底中转 ───────►  中转服务  ◄─────── WSS（电脑主动连出）
-     │                              packages/relay
-     │                              账号 · 配对 · 转发 · 信令
-     │
-     └──── ③ WebRTC 数据通道（STUN 穿透，能直连时数据不经过服务器）────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-zh-dark.svg">
+  <img src="docs/images/architecture-zh-light.svg" alt="架构：手机经 HTTPS 与 WSS 连接中转服务，电脑上的插件主动连出到中转服务；两端能打通时走 WebRTC 点对点数据通道">
+</picture>
 
 - **服务器做什么**：账号、配对、按账号转发，以及给 WebRTC 交换连接信息（信令）。互联网上的两台设备第一次互相找到对方，至少需要一个双方都能访问的地方，所以「完全不要服务器」做不到；直连建立后，会话数据不再经过服务器。
 - **电脑不开放端口**：插件主动连出到中转服务；直连靠 STUN 打洞（同一局域网时走局域网）。
 - **会话内容瘦身**：只传手机显示要用的事件，去掉回复里重复的流式过程、模型上下文、工具定义等，工具输出截到 8000 字；WebSocket 开启 permessage-deflate。实测一页历史在线路上从 208 KB 降到 87 KB。
 - **首页加载**：构建时预渲染、按页面拆包、启动请求提前并行；手机 4G 模拟下首屏主要内容从 1.3 秒降到 0.65 秒。
 - **语音识别在电脑上做**：手机把麦克风音频降到 16 kHz、16 bit 单声道，每 200 ms 一帧经直连或中转发给插件（约 43 KB/s）；插件在工作线程里用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（WebAssembly，无原生依赖）跑流式中文模型 `streaming-zipformer-small-ctc-zh-int8`（26 MB），识别速度约为实时的 25 倍，边说边回传文字。模型在首次使用时下载到 `~/.config/dsh-mobile/models/`，先从中转服务的镜像取、再回退到 Hugging Face，按固定的 SHA-256 校验；空闲 10 分钟后释放内存（工作线程约 200 MB）。这样手机和 App 不需要内置模型，也不依赖第三方语音服务。
+
+### 数据怎么保持一致
+
+手机上没有会话副本。插件以「另一个桌面窗口」的身份调用 DSH 进程内的接口，手机读写的就是电脑上正在用的那一份，所以不存在合并和冲突；中转服务只存账号与设备，不存会话内容。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as 手机
+    participant B as 插件（电脑）
+    participant D as DSH 桌面版
+    P->>B: 打开会话：session/follow
+    B->>D: openWireStream（与桌面窗口相同的接口）
+    D-->>P: 快照：最近消息 + 当前序号 + 正在生成的回复
+    loop 会话进行中
+        D-->>P: 新事件（消息、工具调用、状态）
+        D-->>P: 回复流式片段（逐字显示，写定后以正式记录替换）
+    end
+    P->>B: 发消息 / 停止 / 回答审批与提问
+    B->>D: dispatchRpc
+    Note over P,D: 桌面上的操作经同一条事件流出现在手机上
+    P--xB: 断线（网络切换、App 进入后台）
+    P->>B: 自动重连后重新订阅，拿新快照补齐，不丢不重
+```
+
+| 内容 | 怎么来的 |
+| --- | --- |
+| 会话列表 | `session/list` 读一次，之后订阅 DSH 的 `$events`，有会话新增、删除、状态或标题变化时重读 |
+| 会话内容 | `session/follow`：快照 + 之后逐条推送的事件；往上翻时按序号分页取更早的历史（`session/events`） |
+| 发出的消息 | 先在界面显示「发送中」，DSH 记录后以它的那条为准 |
+| 审批与提问 | 跟着 DSH 的交互事件流过来，任一端先回答，两端同时消失 |
+| 断线 | 自动重连（退避，最长 15 秒一次），重连后重新订阅并用新快照补齐 |
+| 电脑离线 | 显示「电脑不在线」，已加载的内容仍可看，不能发消息；手机不做离线缓存 |
+
 - 协议定义在 `packages/protocol`；摸清的 DSH 0.2.x 内部接口见 [docs/dsh-remote-api.md](docs/dsh-remote-api.md)。
 
 ## 目录
@@ -55,8 +84,9 @@
 | `site/install.sh` | 电脑插件一键安装脚本 |
 | `deploy/` | 部署脚本、nginx location、环境变量模板 |
 | `design/icon/` | 图标源文件 |
-| `scripts/` | 构建、截图、性能测量、端到端与直连测试替身 |
-| `tests/` | vitest：中转服务集成测试、会话转写、内容瘦身、分片 |
+| `docs/` | DSH 内部接口说明、README 架构图（`docs/images/`） |
+| `scripts/` | 构建、截图、性能测量、端到端与直连测试替身；`draw-architecture.mjs` 生成架构图 |
+| `tests/` | vitest：中转服务集成测试、会话转写、内容瘦身、分片、朗读文本处理 |
 
 ## 使用
 

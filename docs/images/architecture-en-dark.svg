@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 580" width="1000" height="580" role="img" aria-label="DSH Mobile architecture" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', Helvetica, Arial, sans-serif">
+<title>DSH Mobile architecture</title>
+<defs>
+    <marker id="aw" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#8b949e"/></marker>
+    <marker id="aa" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#5cc3ad"/></marker>
+  </defs>
+<path d="M145,412 V511 Q145,525 159,525 H841 Q855,525 855,511 V484" fill="none" stroke="#5cc3ad" stroke-width="2.25" stroke-dasharray="7 5" stroke-linecap="round" marker-start="url(#aa)" marker-end="url(#aa)"/>
+<rect x="250" y="512" width="500" height="26" rx="13" fill="#12302a" stroke="#2c6b5e"/>
+<text x="500" y="529.5" font-size="12" font-weight="600" fill="#5cc3ad" text-anchor="middle">③ WebRTC data channel · STUN hole punching · DTLS</text>
+<text x="500" y="559" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle">When direct works, sessions and audio skip the server; otherwise it falls back to ②</text>
+<rect x="20" y="140" width="250" height="268" rx="14" fill="#161b22" stroke="#30363d"/>
+<text x="38" y="170" font-size="16" font-weight="600" fill="#e6edf3" text-anchor="start">Phone</text>
+<text x="38" y="190" font-size="11" font-weight="400" fill="#9198a1" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">packages/app · android/</text>
+<rect x="34" y="210" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="46" y="231" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Web app (PWA)</text>
+<text x="46" y="249" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Vite + Preact · prerendered home</text>
+<rect x="34" y="272" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="46" y="293" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Android shell</text>
+<text x="46" y="311" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">WebView · mic · read-aloud · updates</text>
+<rect x="34" y="334" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="46" y="355" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Voice capture</text>
+<text x="46" y="373" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">16 kHz mono · one frame per 200 ms</text>
+<rect x="375" y="20" width="250" height="300" rx="14" fill="#161b22" stroke="#30363d"/>
+<text x="393" y="50" font-size="16" font-weight="600" fill="#e6edf3" text-anchor="start">Relay server</text>
+<text x="393" y="70" font-size="11" font-weight="400" fill="#9198a1" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">packages/relay · Node 24</text>
+<rect x="389" y="90" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="401" y="111" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Accounts</text>
+<text x="401" y="129" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Password + email code · Feishu</text>
+<rect x="389" y="152" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="401" y="173" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Pairing · forwarding · signaling</text>
+<text x="401" y="191" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Per-account routing · WebRTC offers</text>
+<rect x="389" y="214" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="401" y="235" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Site · downloads · model mirror</text>
+<text x="401" y="253" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Website, APK, plugin, speech model</text>
+<text x="500" y="302" font-size="11" font-weight="400" fill="#9198a1" text-anchor="middle">SQLite: accounts and devices, no sessions</text>
+<rect x="730" y="140" width="250" height="340" rx="14" fill="#161b22" stroke="#30363d"/>
+<text x="748" y="170" font-size="16" font-weight="600" fill="#e6edf3" text-anchor="start">Computer</text>
+<text x="748" y="190" font-size="11" font-weight="400" fill="#9198a1" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">DSH desktop + dsh-mobile-bridge</text>
+<rect x="744" y="210" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="756" y="231" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Connection</text>
+<text x="756" y="249" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Dials out to relay · WebRTC (werift)</text>
+<rect x="744" y="272" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="756" y="293" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Endpoint allowlist</text>
+<text x="756" y="311" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Sessions · workspaces · approvals</text>
+<rect x="744" y="334" width="222" height="50" rx="9" fill="#0d1117" stroke="#30363d"/>
+<text x="756" y="355" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">Speech recognition</text>
+<text x="756" y="373" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">sherpa-onnx · 26 MB Chinese model</text>
+<line x1="855" y1="396" x2="855" y2="414" stroke="#2c6b5e" stroke-width="2"/>
+<rect x="744" y="414" width="222" height="50" rx="9" fill="#12302a" stroke="#2c6b5e"/>
+<text x="756" y="435" font-size="13" font-weight="600" fill="#5cc3ad" text-anchor="start">DSH API Gateway</text>
+<text x="756" y="453" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">The same sessions, not a copy</text>
+<line x1="274" y1="190" x2="371" y2="190" stroke="#8b949e" stroke-width="1.75" marker-end="url(#aw)"/>
+<text x="322.5" y="164" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="middle">① HTTPS</text>
+<text x="322.5" y="179" font-size="11" font-weight="400" fill="#9198a1" text-anchor="middle">sign-in · pairing</text>
+<line x1="274" y1="270" x2="371" y2="270" stroke="#8b949e" stroke-width="1.75" marker-start="url(#aw)" marker-end="url(#aw)"/>
+<text x="322.5" y="290" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="middle">② WSS</text>
+<text x="322.5" y="305" font-size="11" font-weight="400" fill="#9198a1" text-anchor="middle">signaling</text>
+<text x="322.5" y="320" font-size="11" font-weight="400" fill="#9198a1" text-anchor="middle">+ fallback relay</text>
+<line x1="629" y1="270" x2="726" y2="270" stroke="#8b949e" stroke-width="1.75" marker-start="url(#aw)" marker-end="url(#aw)"/>
+<text x="677.5" y="290" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="middle">② WSS</text>
+<text x="677.5" y="305" font-size="11" font-weight="400" fill="#9198a1" text-anchor="middle">dials out,</text>
+<text x="677.5" y="320" font-size="11" font-weight="400" fill="#9198a1" text-anchor="middle">no open ports</text>
+<line x1="20" y1="30" x2="46" y2="30" stroke="#8b949e" stroke-width="2.25"/>
+<text x="54" y="34" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Through the server (TLS)</text>
+<line x1="20" y1="52" x2="46" y2="52" stroke="#5cc3ad" stroke-width="2.25" stroke-dasharray="7 5"/>
+<text x="54" y="56" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start">Direct peer-to-peer</text>
+</svg>
