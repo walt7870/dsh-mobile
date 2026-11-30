@@ -14,16 +14,19 @@ import type {PublicUser} from '@dsh-mobile/protocol';
 import type {RelayConfig} from '../lib/api';
 import {AuthCard} from './Login';
 import {Sheet} from '../components/ui';
-import {APK_URL, INSTALL_COMMAND, inInstalledApp, useDownloads} from '../components/Guide';
+import {INSTALL_COMMAND, SITE_URL, copyText, pairCommand} from '../lib/site';
+import {APK_URL, inInstalledApp, useDownloads} from '../components/Guide';
 
 const BASE = import.meta.env.BASE_URL;
 const ICON = `${BASE}icon.svg`;
-const SITE_URL = 'https://www.niuwancheng.cn/dsh/';
-const APK_ABSOLUTE = 'https://www.niuwancheng.cn/dsh/download/dsh-mobile.apk';
+const APK_ABSOLUTE = `${SITE_URL}download/dsh-mobile.apk`;
 
 type AuthMode = 'login' | 'register';
 
 export function Landing(props: {config: RelayConfig | null; error?: string | null; onSignedIn: (user: PublicUser) => void}) {
+  const downloads = useDownloads();
+  const noApk = downloads.loaded && !downloads.apk;
+  const canRegister = props.config?.register !== false;
   const [auth, setAuth] = useState<AuthMode | null>(props.error ? 'login' : null);
   if (inInstalledApp()) return <AppSignIn {...props} />;
   const openAuth = (mode: AuthMode) => (e?: Event) => {
@@ -79,10 +82,17 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
               </h1>
               <p class="lede">离开工位，任务照常运行。在手机上实时查看电脑里的每个会话，发新指令、停止本轮；DSH 需要确认或提问时，直接在手机上回答。</p>
               <div class="cta">
-                <a class="btn primary large only-android" href={APK_URL} download="DSH随行.apk">
-                  <Download size={18} />
-                  下载 Android App
-                </a>
+                {noApk ? (
+                  <a class="btn primary large only-android" href="#download" onClick={scrollTo('download')}>
+                    <Smartphone size={18} />
+                    添加到手机主屏幕
+                  </a>
+                ) : (
+                  <a class="btn primary large only-android" href={APK_URL} download="DSH随行.apk">
+                    <Download size={18} />
+                    下载 Android App
+                  </a>
+                )}
                 <a class="btn primary large only-ios" href="#download" onClick={scrollTo('download')}>
                   <Smartphone size={18} />
                   添加到 iPhone 主屏幕
@@ -91,8 +101,8 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
                   <Download size={18} />
                   下载
                 </a>
-                <button class="btn large" onClick={openAuth('register')}>
-                  免费注册
+                <button class="btn large" onClick={openAuth(canRegister ? 'register' : 'login')}>
+                  {canRegister ? '免费注册' : '登录'}
                 </button>
               </div>
               <ul class="facts" aria-label="要点">
@@ -189,7 +199,7 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
                 <span class="tl-n">3</span>
                 <h3>配对</h3>
                 <p>在 App 里点「添加电脑」得到配对码，在电脑上任意 DSH 会话里发送：</p>
-                <code class="inline-cmd">/mobile pair 配对码</code>
+                <code class="inline-cmd">{pairCommand('配对码')}</code>
               </li>
             </ol>
           </div>
@@ -243,8 +253,8 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
                   <Download size={18} />
                   前往下载
                 </a>
-                <button class="btn large" onClick={openAuth('register')}>
-                  免费注册
+                <button class="btn large" onClick={openAuth(canRegister ? 'register' : 'login')}>
+                  {canRegister ? '免费注册' : '登录'}
                 </button>
               </div>
             </div>
@@ -278,7 +288,7 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
         </div>
       </footer>
 
-      <MobileDownloadBar />
+      {noApk ? null : <MobileDownloadBar />}
 
       {auth ? (
         <Sheet title={auth === 'login' ? '登录' : '注册'} onClose={() => setAuth(null)}>
@@ -290,9 +300,9 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
 }
 
 const FAQ: [string, string][] = [
-  ['Android 提示「未知来源」或「有风险」，能装吗？', 'DSH 随行没有上架应用商店，从本站下载的安装包会触发系统提示。确认下载地址是 www.niuwancheng.cn/dsh/ 后，按提示允许本次安装即可。'],
+  ['Android 提示「未知来源」或「有风险」，能装吗？', 'DSH 随行没有上架应用商店，从本站下载的安装包会触发系统提示。确认安装包是从本站下载的，按提示允许本次安装即可。'],
   ['iPhone 为什么不能下载安装包？', 'iOS 只能从 App Store 安装应用。用 Safari 打开本页，点分享按钮选「添加到主屏幕」，效果与 App 相同：全屏打开、保持登录。'],
-  ['收不到邮箱验证码？', '先看垃圾邮件或广告邮件文件夹，发件人是 noreply@niuwancheng.cn。60 秒后可以重新发送，验证码 10 分钟内有效。'],
+  ['收不到邮箱验证码？', '先看垃圾邮件或广告邮件文件夹，发件人名称是「DSH 随行」。60 秒后可以重新发送，验证码 10 分钟内有效。'],
   ['手机上能做什么，不能做什么？', '可以查看所有工作区和会话、发送消息、新建会话、停止运行中的轮次、批准或拒绝操作、回答 DSH 的提问。上传附件、切换模型、修改 DSH 设置请在电脑上操作。'],
   ['电脑关机或合上盖子会怎样？', '手机显示「电脑不在线」和上次在线时间。DSH 再次打开后插件自动重连。离线期间手机上看不到会话内容，因为数据只在你的电脑上。'],
   ['会话内容会存到服务器上吗？', '不会。中转服务只保存账号、设备名称和凭据哈希，会话内容仅在传输时经过，不落盘。'],
@@ -325,7 +335,8 @@ function Feature(props: {title: string; text: string; children: ComponentChildre
 function DownloadSection() {
   const downloads = useDownloads();
   const apk = downloads.apk;
-  const apkMeta = apk ? `版本 ${apk.version} · ${Math.max(1, Math.round(apk.bytes / 1024))} KB · Android 7.0+` : 'Android 7.0+';
+  const noApk = downloads.loaded && !apk;
+  const apkMeta = apk ? `版本 ${apk.version} · ${Math.max(1, Math.round(apk.bytes / 1024))} KB · Android 7.0+` : noApk ? '通过 Chrome 添加到主屏幕' : 'Android 7.0+';
   return (
     <section id="download" class="section">
       <div class="wrap">
@@ -370,17 +381,26 @@ function DownloadSection() {
               </div>
               <span class="badge">当前设备</span>
             </header>
-            <div class="qr-row only-desktop">
-              <Qr text={APK_ABSOLUTE} label="用 Android 手机扫码下载安装包" />
-              <p>用 Android 手机扫码，直接下载安装包。</p>
-            </div>
-            <p class="dl-note">安装时如提示「未知来源」，允许本次安装即可。</p>
-            <footer>
-              <a class="btn primary-on-android" href={APK_URL} download="DSH随行.apk">
-                <Download size={16} />
-                下载安装包
-              </a>
-            </footer>
+            {noApk ? (
+              <ol class="dl-steps">
+                <li>用 Chrome 打开本页</li>
+                <li>点右上角菜单，选「添加到主屏幕」</li>
+              </ol>
+            ) : (
+              <>
+                <div class="qr-row only-desktop">
+                  <Qr text={APK_ABSOLUTE} label="用 Android 手机扫码下载安装包" />
+                  <p>用 Android 手机扫码，直接下载安装包。</p>
+                </div>
+                <p class="dl-note">安装时如提示「未知来源」，允许本次安装即可。</p>
+                <footer>
+                  <a class="btn primary-on-android" href={APK_URL} download="DSH随行.apk">
+                    <Download size={16} />
+                    下载安装包
+                  </a>
+                </footer>
+              </>
+            )}
           </article>
 
           <article class="card dl dl-ios">
@@ -450,7 +470,7 @@ function CopyButton(props: {text: string; label: string; idle?: string}) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(props.text);
+      await copyText(props.text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {

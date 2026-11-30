@@ -20,7 +20,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export function AuthCard(props: {config: RelayConfig | null; error?: string | null; initialMode?: 'login' | 'register'; onSignedIn: (user: PublicUser) => void}) {
   const allowRegister = props.config?.register !== false;
   const emailVerify = props.config?.emailVerify === true;
-  const [mode, setMode] = useState<'login' | 'register'>(props.initialMode ?? 'login');
+  const [mode, setMode] = useState<'login' | 'register'>(allowRegister ? (props.initialMode ?? 'login') : 'login');
   const [account, setAccount] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');

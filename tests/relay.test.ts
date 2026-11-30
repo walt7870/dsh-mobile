@@ -1,5 +1,8 @@
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import type {AddressInfo} from 'node:net';
+import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import WebSocket from 'ws';
 import {createRelay, type Relay} from '../packages/relay/src/server';
 
@@ -160,5 +163,32 @@ describe('relay', () => {
     expect(del.status).toBe(200);
     expect(await closed).toBe(4403);
     await expect(open(`${ws}/api/device`, {authorization: `Bearer ${claim.token}`})).rejects.toThrow('401');
+  });
+});
+
+describe('self-hosted copy', () => {
+  it("puts its own address into the home page and install.sh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-static-'));
+    mkdirSync(join(dir, 'web'));
+    writeFileSync(join(dir, 'web/index.html'), '<code>curl -fsSL https://www.niuwancheng.cn/dsh/install.sh | bash</code>');
+    writeFileSync(join(dir, 'web/install.sh'), 'BASE_URL="${DSH_MOBILE_BASE:-https://www.niuwancheng.cn/dsh}"\n');
+    const own = createRelay({
+      port: 0, host: '127.0.0.1', basePath: '/dsh', publicOrigin: 'http://192.168.1.10:18930', dataDir: ':memory:', staticDir: dir,
+      allowRegister: true, cookieSecure: false, trustProxy: false, feishu: null, mailer: null, log: () => undefined,
+    });
+    await new Promise<void>(r => own.server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(own.server.address() as AddressInfo).port}/dsh`;
+    for (const path of ['/', '/install.sh']) {
+      const r = await fetch(url + path);
+      const text = await r.text();
+      expect(Number(r.headers.get('content-length'))).toBe(Buffer.byteLength(text));
+      expect(text).toContain('http://192.168.1.10:18930/dsh');
+      expect(text).not.toContain('niuwancheng');
+    }
+    // opened at another address than PUBLIC_ORIGIN: the error says which one to use
+    const r = await fetch(`${url}/api/auth/login`, {method: 'POST', headers: {'content-type': 'application/json', 'x-dshm': '1', origin: 'http://other.example'}, body: '{}'});
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as {error: string}).error).toContain('http://192.168.1.10:18930/dsh/');
+    await own.close();
   });
 });

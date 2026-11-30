@@ -8,7 +8,8 @@ import {ArrowUp, CircleAlert, Download, LoaderCircle, Mic, RotateCcw, X} from 'l
 import type {DeviceLink} from '../lib/link';
 import {VoiceInput, type VoiceState} from '../lib/voice';
 import {canSpeak, stopSpeaking} from '../lib/speech';
-import {APK_URL, CopyLine, INSTALL_COMMAND} from './Guide';
+import {INSTALL_COMMAND} from '../lib/site';
+import {APK_URL, CopyLine} from './Guide';
 
 export type VoiceAction = 'send' | 'fill';
 
@@ -185,7 +186,7 @@ function VoiceErrorBody(props: {kind: string; message: string; onRetry: () => vo
     case 'no-mic':
       return (
         <div class="voice-error">
-          <p>{props.kind === 'no-mic' ? '没有找到可用的麦克风。' : '这个浏览器不支持录音，请换用系统浏览器或 DSH 随行 App。'}</p>
+          <p>{props.kind === 'no-mic' ? '没有找到可用的麦克风。' : window.isSecureContext ? '这个浏览器不支持录音，请换用系统浏览器或 DSH 随行 App。' : '浏览器只允许 HTTPS 网页使用麦克风。请让管理员给这个服务器配置 HTTPS，文字功能不受影响。'}</p>
         </div>
       );
     default:

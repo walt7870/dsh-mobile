@@ -11,7 +11,7 @@
  * State-changing JSON calls require the `x-dshm: 1` header: a cross-site page cannot send it
  * without a CORS preflight, which this server never grants.
  */
-import {createReadStream, existsSync, statSync} from 'node:fs';
+import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import {createServer, type IncomingMessage, type Server, type ServerResponse} from 'node:http';
 import {extname, join, normalize, resolve} from 'node:path';
 import type {Duplex} from 'node:stream';
@@ -42,6 +42,8 @@ export interface RelayConfig {
   log?: (message: string) => void;
 }
 
+/** Address baked into the built home page and install.sh; self-hosted servers replace it with their own. */
+const OFFICIAL_URL = 'https://www.niuwancheng.cn/dsh';
 const COOKIE = 'dshm_session';
 const LOGIN_TTL_MS = 30 * 24 * 3600_000;
 const PAIR_TTL_MS = 10 * 60_000;
@@ -237,7 +239,8 @@ export function createRelay(config: RelayConfig): Relay {
     const mutating = method !== 'GET' && method !== 'HEAD';
     const deviceCall = path === '/devices/claim' || path === '/device/revoke';
     if (mutating && !deviceCall) {
-      if (req.headers['x-dshm'] !== '1' || !sameOrigin(req)) throw new HttpError(403, '请求来源不被信任');
+      if (req.headers['x-dshm'] !== '1') throw new HttpError(403, '请求来源不被信任');
+      if (!sameOrigin(req)) throw new HttpError(403, `请求来源不被信任，请用 ${config.publicOrigin}${base}/ 打开`);
     }
 
     if (method === 'GET' && path === '/config') {
@@ -521,6 +524,12 @@ export function createRelay(config: RelayConfig): Relay {
     if (ext === '.html') Object.assign(headers, {'referrer-policy': 'same-origin', 'x-frame-options': 'DENY'});
     if (ext === '.apk') headers['content-disposition'] = `attachment; filename="dsh-mobile.apk"; filename*=UTF-8''${encodeURIComponent('DSH随行.apk')}`;
     if (ext === '.tgz') headers['content-disposition'] = 'attachment; filename="dsh-mobile-bridge.tgz"';
+    if (!model && (file === join(root, 'index.html') || file === join(root, 'install.sh'))) {
+      const body = Buffer.from(readFileSync(file, 'utf8').replaceAll(OFFICIAL_URL, `${config.publicOrigin}${base}`));
+      res.writeHead(200, {...headers, 'content-length': String(body.length)});
+      res.end(req.method === 'HEAD' ? undefined : body);
+      return;
+    }
     headers['content-length'] = String(statSync(file).size);
     res.writeHead(200, headers);
     if (req.method === 'HEAD') res.end();

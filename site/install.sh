@@ -86,5 +86,7 @@ fi
 echo
 say "已安装 DSH 随行插件。"
 echo "1. 重启 DSH 桌面版。"
-echo "2. 在手机上打开 ${BASE_URL}/app/ ，登录后点「添加电脑」获取配对码。"
-echo "3. 在任意 DSH 会话里发送：/mobile pair <配对码>"
+echo "2. 在手机上打开 ${BASE_URL}/ ，登录后点「添加电脑」获取配对码。"
+# the plugin defaults to the official server; any other one is named when pairing
+case "$BASE_URL" in *.niuwancheng.cn/dsh) RELAY_ARG="" ;; *) RELAY_ARG=" $BASE_URL/" ;; esac
+echo "3. 在任意 DSH 会话里发送：/mobile pair <配对码>$RELAY_ARG"

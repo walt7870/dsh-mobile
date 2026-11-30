@@ -24,6 +24,18 @@
 | 连接 | 点对点直连（WebRTC 数据通道）优先，失败自动回退到服务器中转 |
 | Android App | WebView 外壳，页面热更新；外壳自带版本检查与应用内更新 |
 
+## 选一种用法
+
+| | 官方服务 | 自己部署：局域网 | 自己部署：Tailscale | 自己部署：云服务器 |
+| --- | --- | --- | --- | --- |
+| 适合 | 马上开始用 | 只在家里或办公室用 | 外出也用，不要公网服务器 | 多人使用、自己的域名 |
+| 准备 | 无 | 装有 Docker 的电脑 | Docker + Tailscale | 服务器 + 域名 |
+| 语音输入 | 可用 | 不可用（浏览器要求 HTTPS） | 可用 | 可用 |
+| Android 安装包 | 有 | 无，添加到主屏幕 | 无，添加到主屏幕 | 无，添加到主屏幕 |
+| 怎么做 | [使用](#使用) | [步骤](docs/self-hosting.md#b-只在局域网用) | [步骤](docs/self-hosting.md#c-tailscale) | [步骤](docs/self-hosting.md#d-自己的服务器) |
+
+都会自动优先点对点直连。**完全不要服务器的 P2P 做不到**（手机要先从某处打开网页并和电脑交换连接信息），但这个「某处」可以是你自己的电脑，也就是局域网和 Tailscale 两种方式。
+
 ## 架构
 
 <picture>
@@ -96,6 +108,8 @@ sequenceDiagram
 
 ## 使用
 
+以下是官方服务的步骤；自己部署见 [docs/self-hosting.md](docs/self-hosting.md)。
+
 1. 手机打开站点，下载 Android App 或在 iPhone 上「添加到主屏幕」，注册并登录。
 2. 电脑（macOS / Linux，DSH 桌面版 0.2.x）安装插件：
    ```bash
@@ -103,6 +117,8 @@ sequenceDiagram
    ```
    脚本把插件放到 `~/.dsh/plugins/dsh-mobile-bridge`，加入 DSH 的 desktop 配置（先备份），然后重启 DSH。Windows 请下载插件包按页面说明手动配置。
 3. 在 App 里点「添加电脑」拿到配对码，在任意 DSH 会话里发送 `/mobile pair 配对码`。
+
+> 插件只通过上面的脚本或插件包安装。npm 上的 `dsh-mobile-bridge` 是另一个同名项目，与本项目无关，不要用 `npm` / `pnpm add` 安装。
 
 ## 开发
 
@@ -121,13 +137,15 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 
 ## 部署
 
+自己用推荐 Docker Compose，见 [docs/self-hosting.md](docs/self-hosting.md)。下面是官方站点用的脚本部署方式。
+
 中转服务是一个 Docker 容器（`node:24-alpine` 直接运行 `main.js`），前面由 nginx / OpenResty 提供 HTTPS，挂在站点的 `/dsh/` 路径下。
 
 1. 服务器上创建 `/etc/dsh-mobile/relay.env`（0600），模板见 [deploy/relay.env.example](deploy/relay.env.example)：
 
    | 变量 | 说明 |
    | --- | --- |
-   | `PUBLIC_ORIGIN`、`BASE_PATH` | 对外地址，例如 `https://example.com` 与 `/dsh` |
+   | `PUBLIC_ORIGIN`、`BASE_PATH` | 对外地址，例如 `https://example.com`；`BASE_PATH` 固定为 `/dsh`（网页按此路径构建） |
    | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证码；不设 `SMTP_HOST` 则关闭邮箱验证 |
    | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 飞书自建应用；重定向 URL 填 `{PUBLIC_ORIGIN}{BASE_PATH}/api/auth/feishu/callback` |
    | `ICE_SERVERS` | 逗号分隔的 `stun:` / `turn:` 地址；不设时用内置列表（国内可用的小米、哔哩哔哩、芒果 TV，以及 Cloudflare、Google） |
@@ -137,7 +155,7 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 3. 语音模型镜像（一次）：`DEPLOY_SSH=root@your-server deploy/deploy.sh models`，把模型放到服务器的 `/var/lib/dsh-mobile/models/`，由中转服务在 `/dsh/download/models/` 提供。不放镜像时插件会直接从 Hugging Face 下载（国内较慢）。
 4. 部署：`DEPLOY_SSH=root@your-server deploy/deploy.sh`（构建 → 上传到 `/opt/dsh-mobile/releases/<时间>` → 切换 `current` → 重启容器 → 健康检查）。只改了环境变量时用 `deploy/deploy.sh restart`。
 
-域名 `www.niuwancheng.cn/dsh` 写在 `site/install.sh`、插件默认中转地址（`packages/bridge/src/store.ts`）和 Android 外壳（`android/src/.../MainActivity.java`、`Updater.java`）里，自建部署时一并替换。
+自建部署不用改代码：页面、二维码、安装命令和配对命令自动使用 `PUBLIC_ORIGIN`。只有 Android 外壳（`AndroidManifest.xml`、`MainActivity.java`、`Updater.java`）写死了官方地址，要自己的安装包时需要替换。
 
 ## Android App
 
@@ -158,7 +176,7 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 
 - 自动化测试：中转服务（CSRF/来源、注册登录、邮箱验证码、配对一次性、转发、跨账号隔离、离线、移除设备）、会话转写、内容瘦身、分片。
 - 真实 DSH 桌面版 0.2.2-rc.1：手机发消息 → DSH 提问 → 手机作答，桌面同步显示。
-- 直连：Chrome ⇄ 插件（werift）在本机经 STUN 建立数据通道并完成会话加载；连接方式标记的四种状态（直连、正在直连、关闭直连后经服务器、直连失败后经服务器及立即重试）由 `scripts/conn-e2e.mjs` 在 Chrome 中验证（失败通过去掉 ICE 候选模拟）；同一脚本还验证了首次失败后约 3 秒自动转为直连、电脑端断开直连后约 10 秒发现并在 1 秒内重新直连；尚未在不同网络（移动网络 ⇄ 家庭宽带）的真机间验证穿透成功率。两端都在对称型 NAT 后时无法直连，会回退中转（未部署 TURN）。
+- 直连：Chrome ⇄ 插件（werift）在本机经 STUN 建立数据通道并完成会话加载；连接方式标记的四种状态（直连、正在直连、关闭直连后经服务器、直连失败后经服务器及立即重试）由 `scripts/conn-e2e.mjs` 在 Chrome 中验证（失败通过去掉 ICE 候选模拟）；同一脚本还验证了首次失败后约 3 秒自动转为直连、电脑端断开直连后约 10 秒发现、再过 1–6 秒重新直连；自部署的局域网 HTTP 与 Caddy HTTPS 两种方式用 Docker 走通了注册、安装脚本、配对和直连（Chrome + 真实插件 + 假 DSH，HTTPS 用本机证书）；尚未在不同网络（移动网络 ⇄ 家庭宽带）的真机间验证穿透成功率。两端都在对称型 NAT 后时无法直连，会回退中转（未部署 TURN）。
 - Android：模拟器（API 34）上验证安装、更新横幅、应用内更新全流程；真机未测。iOS 未在真机测试。
 - 语音：Chrome（以 WAV 文件模拟麦克风）⇄ 本地中转 ⇄ 真实插件识别模块全流程通过；识别模块在 DSH 自带的 Electron 44 / Node 24 运行时中验证。尚未在手机真机上录音测试；朗读回复只做了文本处理的单元测试。识别模型只针对普通话，中英混说时英文单词识别较差，也不加标点（停顿处补逗号）。
 - 工具审批卡片（`approval/request`）的代码路径与提问相同，但未在真实审批策略下触发验证。

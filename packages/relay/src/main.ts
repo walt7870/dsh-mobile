@@ -4,7 +4,12 @@ import {createMailer} from './mailer.js';
 import {createRelay} from './server.js';
 
 const env = process.env;
-const publicOrigin = (env.PUBLIC_ORIGIN ?? 'http://127.0.0.1:18930').replace(/\/+$/, '');
+// Written into install.sh and the home page, so only a plain origin is accepted (no path, no quotes).
+const publicOrigin = (env.PUBLIC_ORIGIN || 'http://127.0.0.1:18930').replace(/\/+$/, '');
+if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$|^https?:\/\/\[[0-9a-fA-F:]+\](:\d+)?$/.test(publicOrigin)) {
+  console.error(`PUBLIC_ORIGIN must look like https://example.com or http://192.168.1.10:18930, got: ${publicOrigin}`);
+  process.exit(1);
+}
 const feishu = env.FEISHU_APP_ID && env.FEISHU_APP_SECRET ? {appId: env.FEISHU_APP_ID, appSecret: env.FEISHU_APP_SECRET} : null;
 
 const mailer = env.SMTP_HOST
@@ -14,7 +19,7 @@ const mailer = env.SMTP_HOST
       secure: (env.SMTP_SECURE ?? 'true') === 'true',
       user: env.SMTP_USER ?? '',
       pass: env.SMTP_PASS ?? '',
-      from: env.SMTP_FROM ?? env.SMTP_USER ?? '',
+      from: env.SMTP_FROM || env.SMTP_USER || '',
     })
   : null;
 

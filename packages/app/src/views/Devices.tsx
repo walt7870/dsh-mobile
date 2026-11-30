@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'preact/hooks';
 import {ChevronRight, CircleHelp, Copy, Laptop, Plus, UserRound} from 'lucide-preact';
 import type {DeviceInfo} from '@dsh-mobile/protocol';
 import {api} from '../lib/api';
+import {copyText, pairCommand} from '../lib/site';
 import {go} from '../lib/router';
 import {Alert, CenterState, Sheet, Spinner, TopBar, relativeTime} from '../components/ui';
 
@@ -149,13 +150,13 @@ export function PairSheet(props: {known: string[]; onClose: () => void; onPaired
   }, []);
 
   const shown = code ? `${code.code.slice(0, 4)}-${code.code.slice(4)}` : '';
-  const command = `/mobile pair ${shown}`;
+  const command = pairCommand(shown);
   const remaining = code ? Math.max(0, Math.ceil((code.expiresAt - now) / 1000)) : 0;
   const expired = code !== null && remaining === 0;
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(command);
+      await copyText(command);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -187,7 +188,8 @@ export function PairSheet(props: {known: string[]; onClose: () => void; onPaired
           </div>
           {!expired ? (
             <div class="cmd">
-              <code>{command}</code>
+              {/* the server address must be readable when typing this on the computer */}
+              <code style={{whiteSpace: 'normal', overflowWrap: 'anywhere'}}>{command}</code>
               <button class="btn small" onClick={copy} aria-label="复制命令">
                 <Copy size={16} />
                 {copied ? '已复制' : '复制'}

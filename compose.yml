@@ -1,0 +1,41 @@
+# Self-hosting (docs/self-hosting.md).
+#   LAN / Tailscale:     PUBLIC_ORIGIN=http://192.168.1.10:18930 docker compose up -d --build
+#   Domain with HTTPS:   DOMAIN=dsh.example.com PUBLIC_ORIGIN=https://dsh.example.com \
+#                        RELAY_BIND=127.0.0.1 docker compose --profile https up -d --build
+# Put the variables in .env next to this file so later commands pick them up.
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - '${RELAY_BIND:-0.0.0.0}:18930:18930'
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN to the address phones will open}
+      ALLOW_REGISTER: ${ALLOW_REGISTER:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      ICE_SERVERS: ${ICE_SERVERS:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      FEISHU_APP_ID: ${FEISHU_APP_ID:-}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
+    volumes:
+      - data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    ports: ['80:80', '443:443']
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  data:
+  caddy:

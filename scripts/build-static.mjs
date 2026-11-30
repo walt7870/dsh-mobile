@@ -30,8 +30,10 @@ renameSync(`${dl}/${readdirSync(dl).find(f => f.endsWith('.tgz'))}`, `${dl}/dsh-
 
 if (process.env.SKIP_APK !== '1') run('bash', [`${root}android/build.sh`]);
 const apk = `${root}android/out/dsh-mobile.apk`;
-if (!existsSync(apk)) throw new Error('android/out/dsh-mobile.apk missing (run android/build.sh)');
-copyFileSync(apk, `${dl}/dsh-mobile.apk`);
+// Without an APK (self-hosting with SKIP_APK=1) the site offers "add to home screen" instead.
+const hasApk = existsSync(apk);
+if (!hasApk && process.env.SKIP_APK !== '1') throw new Error('android/out/dsh-mobile.apk missing (run android/build.sh)');
+if (hasApk) copyFileSync(apk, `${dl}/dsh-mobile.apk`);
 
 const pluginVersion = JSON.parse(readFileSync(`${root}packages/bridge/package.json`, 'utf8')).version;
 const androidManifest = readFileSync(`${root}android/AndroidManifest.xml`, 'utf8');
@@ -42,7 +44,7 @@ writeFileSync(
   `${dl}/manifest.json`,
   JSON.stringify(
     {
-      apk: {version: apkVersion, versionCode: apkCode, bytes: statSync(`${dl}/dsh-mobile.apk`).size, notes: apkNotes},
+      ...(hasApk ? {apk: {version: apkVersion, versionCode: apkCode, bytes: statSync(apk).size, notes: apkNotes}} : {}),
       plugin: {version: pluginVersion, bytes: statSync(`${dl}/dsh-mobile-bridge.tgz`).size},
     },
     null,

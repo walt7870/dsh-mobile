@@ -1,0 +1,7 @@
+{$DOMAIN} {
+	redir / /dsh/
+	reverse_proxy relay:18930 {
+		# the relay rate-limits by this address; never let the client choose it
+		header_up X-Real-IP {remote_host}
+	}
+}

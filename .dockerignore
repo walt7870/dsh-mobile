@@ -1,0 +1,10 @@
+.git
+.cache
+**/node_modules
+**/dist
+**/dist-ssr
+static
+data
+android/out
+deploy
+.env*

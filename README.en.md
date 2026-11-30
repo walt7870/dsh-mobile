@@ -24,6 +24,18 @@ Live: <https://www.niuwancheng.cn/dsh/> (the website and the app are one page; A
 | Connection | Peer-to-peer WebRTC data channel first, automatic fallback to the relay |
 | Android app | WebView shell, so pages update without a new APK; the shell checks for and installs its own updates |
 
+## Pick a setup
+
+| | Public service | Self-hosted: LAN | Self-hosted: Tailscale | Self-hosted: cloud server |
+| --- | --- | --- | --- | --- |
+| For | Starting right now | Home or office only | Away from home, no public server | Several people, your own domain |
+| You need | Nothing | A computer with Docker | Docker + Tailscale | A server + a domain |
+| Voice input | Yes | No (browsers require HTTPS) | Yes | Yes |
+| Android package | Yes | No, add to home screen | No, add to home screen | No, add to home screen |
+| How | [Getting started](#getting-started) | [Steps](docs/self-hosting.en.md#b-lan-only) | [Steps](docs/self-hosting.en.md#c-tailscale) | [Steps](docs/self-hosting.en.md#d-your-own-server) |
+
+All of them prefer a direct peer-to-peer link automatically. **P2P with no server at all is not possible** (the phone must load the page and exchange connection details with the computer somewhere first), but that somewhere can be your own computer: the LAN and Tailscale setups.
+
 ## Architecture
 
 <picture>
@@ -96,13 +108,17 @@ The protocol lives in `packages/protocol`; the DSH 0.2.x internal API we rely on
 
 ## Getting started
 
+These are the steps for the public service; to run your own, see [docs/self-hosting.en.md](docs/self-hosting.en.md).
+
 1. Open the site on your phone, download the Android app or use "Add to Home Screen" on iPhone, then sign up and sign in.
 2. Install the plugin on your computer (macOS / Linux, DSH desktop 0.2.x):
    ```bash
    curl -fsSL https://www.niuwancheng.cn/dsh/install.sh | bash
    ```
-   The script puts the plugin in `~/.dsh/plugins/dsh-mobile-bridge`, adds it to DSH's desktop profile (after a backup), and restarts DSH. On Windows, download the plugin package and follow the steps on the page.
+   The script puts the plugin in `~/.dsh/plugins/dsh-mobile-bridge`, adds it to DSH's desktop profile (after a backup); then restart DSH. On Windows, download the plugin package and follow the steps on the page.
 3. In the app, tap "Add computer" to get a pairing code, then send `/mobile pair <code>` in any DSH session.
+
+> Install the plugin only with this script or the plugin package. `dsh-mobile-bridge` on npm is a different project with the same name; do not install it with `npm` / `pnpm add`.
 
 ## Development
 
@@ -122,13 +138,15 @@ node scripts/draw-architecture.mjs         # redraw docs/images/architecture-*.s
 
 ## Deployment
 
+To run your own, use Docker Compose: [docs/self-hosting.en.md](docs/self-hosting.en.md). Below is the script deployment used by the public site.
+
 The relay is one Docker container (`node:24-alpine` running `main.js`), behind nginx / OpenResty for HTTPS, mounted under the site's `/dsh/` path.
 
 1. Create `/etc/dsh-mobile/relay.env` (mode 0600) on the server from [deploy/relay.env.example](deploy/relay.env.example):
 
    | Variable | Meaning |
    | --- | --- |
-   | `PUBLIC_ORIGIN`, `BASE_PATH` | Public address, e.g. `https://example.com` and `/dsh` |
+   | `PUBLIC_ORIGIN`, `BASE_PATH` | Public address, e.g. `https://example.com`; `BASE_PATH` is always `/dsh` (the web app is built for it) |
    | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | Email codes for sign-up; without `SMTP_HOST` email verification is off |
    | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | Feishu custom app; redirect URL `{PUBLIC_ORIGIN}{BASE_PATH}/api/auth/feishu/callback` |
    | `ICE_SERVERS` | Comma-separated `stun:` / `turn:` URLs; defaults to a built-in list (Xiaomi, Bilibili and Mango TV, which work in mainland China, plus Cloudflare and Google) |
@@ -138,7 +156,7 @@ The relay is one Docker container (`node:24-alpine` running `main.js`), behind n
 3. Speech model mirror (once): `DEPLOY_SSH=root@your-server deploy/deploy.sh models` puts the model in `/var/lib/dsh-mobile/models/` on the server, served by the relay at `/dsh/download/models/`. Without the mirror the plugin downloads from Hugging Face directly (slow from mainland China).
 4. Deploy: `DEPLOY_SSH=root@your-server deploy/deploy.sh` (build → upload to `/opt/dsh-mobile/releases/<time>` → switch `current` → restart the container → health check). After changing only the environment, use `deploy/deploy.sh restart`.
 
-The domain `www.niuwancheng.cn/dsh` is written into `site/install.sh`, the plugin's default relay address (`packages/bridge/src/store.ts`) and the Android shell (`android/src/.../MainActivity.java`, `Updater.java`); replace it there for your own deployment.
+Your own deployment needs no code changes: the pages, QR codes, install command and pairing command use `PUBLIC_ORIGIN`. Only the Android shell (`AndroidManifest.xml`, `MainActivity.java`, `Updater.java`) has the public address written in; replace it there if you want your own package.
 
 ## Android app
 
@@ -159,7 +177,7 @@ The domain `www.niuwancheng.cn/dsh` is written into `site/install.sh`, the plugi
 
 - Automated tests: relay (CSRF/origin, sign-up and sign-in, email codes, single-use pairing, forwarding, cross-account isolation, offline, device removal), transcript building, payload slimming, chunking, speech text cleanup.
 - Real DSH desktop 0.2.2-rc.1: message from the phone → DSH asks a question → answered on the phone, shown on the desktop in sync.
-- Direct connection: Chrome ⇄ plugin (werift) set up a data channel through STUN on one machine and loaded a session. The badge's four states (direct, connecting, relayed because direct is off, relayed after a failed attempt plus retry now) are checked in Chrome by `scripts/conn-e2e.mjs` (the failure is simulated by withholding ICE candidates). The same script checks that after a failed first attempt the phone gets to direct on its own about 3 s later, and that when the computer drops a direct link the phone notices within about 10 s and is direct again a second later. Hole-punching success between real devices on different networks (mobile data ⇄ home broadband) has not been measured. When both ends are behind symmetric NAT the direct channel fails and the relay is used (no TURN deployed).
+- Direct connection: Chrome ⇄ plugin (werift) set up a data channel through STUN on one machine and loaded a session. The badge's four states (direct, connecting, relayed because direct is off, relayed after a failed attempt plus retry now) are checked in Chrome by `scripts/conn-e2e.mjs` (the failure is simulated by withholding ICE candidates). The same script checks that after a failed first attempt the phone gets to direct on its own about 3 s later, and that when the computer drops a direct link the phone notices within about 10 s and is direct again 1–6 s later. Self-hosting over LAN HTTP and Caddy HTTPS was run with Docker through sign-up, the install script, pairing and a direct link (Chrome + the real plugin + a fake DSH; HTTPS with a local certificate). Hole-punching success between real devices on different networks (mobile data ⇄ home broadband) has not been measured. When both ends are behind symmetric NAT the direct channel fails and the relay is used (no TURN deployed).
 - Android: install, update banner and in-app update tested end to end on an emulator (API 34); not tested on a physical phone. iOS has not been tested on a device.
 - Voice: Chrome (WAV file as microphone) ⇄ local relay ⇄ the real plugin recognizer passes end to end; the recognizer was also run under DSH's bundled Electron 44 / Node 24. Not yet tested with a physical phone's microphone; read-aloud only has unit tests for its text handling. The model is for Mandarin only: English words in mixed speech come out poorly, and it adds no punctuation (a comma is inserted at each pause).
 - Approval cards (`approval/request`) share the code path with questions but have not been triggered under a real approval policy.

@@ -5,26 +5,15 @@
 import {useEffect, useState} from 'preact/hooks';
 import {Check, Copy, Download, FileText, MonitorSmartphone, Share, SquarePlus} from 'lucide-preact';
 
-export const INSTALL_COMMAND = 'curl -fsSL https://www.niuwancheng.cn/dsh/install.sh | bash';
+import {INSTALL_COMMAND, SITE_LABEL, SITE_URL, copyText, pairCommand} from '../lib/site';
+
 const BASE = import.meta.env.BASE_URL; // '/dsh/'
 
 export function CopyLine(props: {text: string; label: string}) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(props.text);
-      else {
-        const area = document.createElement('textarea');
-        area.value = props.text;
-        area.setAttribute('readonly', '');
-        area.style.position = 'fixed';
-        area.style.opacity = '0';
-        document.body.appendChild(area);
-        area.select();
-        const ok = document.execCommand('copy');
-        area.remove();
-        if (!ok) throw new Error('copy failed');
-      }
+      await copyText(props.text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -67,6 +56,8 @@ export function inEmbeddedBrowser(): boolean {
 }
 
 interface Manifest {
+  /** manifest.json has been read; without `apk` then, this server offers no Android package. */
+  loaded?: true;
   apk?: {version: string; versionCode?: number; bytes: number; notes?: string[]};
   plugin?: {version: string; bytes: number};
 }
@@ -76,7 +67,7 @@ export function useDownloads(): Manifest {
   const [m, setM] = useState<Manifest>({});
   useEffect(() => {
     manifestPromise ??= fetch(`${BASE}download/manifest.json`, {cache: 'no-cache'})
-      .then(r => (r.ok ? r.json() : {}))
+      .then(async r => (r.ok ? {...((await r.json()) as Manifest), loaded: true as const} : {}))
       .catch(() => ({}));
     void manifestPromise.then(setM);
   }, []);
@@ -156,7 +147,6 @@ export function ShellUpdateBanner() {
     </div>
   );
 }
-const SITE_URL = 'https://www.niuwancheng.cn/dsh/';
 
 function Qr(props: {text: string; label: string}) {
   const [svg, setSvg] = useState('');
@@ -171,7 +161,21 @@ function Qr(props: {text: string; label: string}) {
   return <div class="qr" role="img" aria-label={props.label} dangerouslySetInnerHTML={{__html: svg}} />;
 }
 
-function AndroidCard(props: {primary: boolean; apk?: Manifest['apk']}) {
+function AndroidCard(props: {primary: boolean; apk?: Manifest['apk']; none?: boolean}) {
+  if (props.none) {
+    return (
+      <div class={`get-card ${props.primary ? 'primary' : ''}`}>
+        <h4>Android 手机</h4>
+        <p>这个服务器没有提供安装包，用 Chrome 打开即可使用。</p>
+        <ol class="steps">
+          <li>
+            用 <b>Chrome</b> 打开 {SITE_LABEL}
+          </li>
+          <li>点右上角菜单，选「添加到主屏幕」</li>
+        </ol>
+      </div>
+    );
+  }
   return (
     <div class={`get-card ${props.primary ? 'primary' : ''}`}>
       <h4>Android 手机</h4>
@@ -196,7 +200,7 @@ function IosCard(props: {primary: boolean}) {
       <p>iOS 不支持安装包下载，用 Safari 把 DSH 随行添加到主屏幕，效果与 App 相同（全屏打开、保持登录）。</p>
       <ol class="steps">
         <li>
-          用 <b>Safari</b> 打开 www.niuwancheng.cn/dsh/
+          用 <b>Safari</b> 打开 {SITE_LABEL}
         </li>
         <li>
           点底部的分享按钮 <Share size={14} aria-label="分享" />
@@ -252,11 +256,11 @@ export function GetApp(props: {compact?: boolean} = {}) {
         {p === 'ios' ? (
           <>
             <IosCard primary />
-            <AndroidCard primary={false} apk={downloads.apk} />
+            <AndroidCard primary={false} apk={downloads.apk} none={downloads.loaded && !downloads.apk} />
           </>
         ) : (
           <>
-            <AndroidCard primary={p === 'android'} apk={downloads.apk} />
+            <AndroidCard primary={p === 'android'} apk={downloads.apk} none={downloads.loaded && !downloads.apk} />
             <IosCard primary={false} />
           </>
         )}
@@ -321,7 +325,7 @@ export function Pairing() {
       <ol class="steps">
         <li>在手机上登录，点「添加电脑」，得到 8 位配对码。</li>
         <li>
-          在电脑上任意 DSH 会话里发送 <code>/mobile pair 配对码</code>。
+          在电脑上任意 DSH 会话里发送 <code>{pairCommand('配对码')}</code>。
         </li>
         <li>手机上自动出现这台电脑。只要电脑上的 DSH 开着，就能随时查看和继续会话。</li>
       </ol>
