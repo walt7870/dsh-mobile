@@ -1,5 +1,5 @@
-# dsh-mobile-bridge — bundle patch: one host row, inserted by relative path so it resolves in
+# dsh-suixing — bundle patch: one host row, inserted by relative path so it resolves in
 # every install mode. dist/index.js is self-contained (ws and the protocol are bundled in).
 - insert:
-    - id: dsh-mobile-bridge
+    - id: dsh-suixing
       name: './dist/index.js'

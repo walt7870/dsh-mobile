@@ -2,8 +2,29 @@
 import {resolve} from 'node:path';
 import {createMailer} from './mailer.js';
 import {createRelay} from './server.js';
+import {Store} from './db.js';
+import {hashPassword, token} from './crypto.js';
+import {join} from 'node:path';
 
 const env = process.env;
+
+// node main.js reset-password <username>: for administrators, works while the server runs.
+if (process.argv[2] === 'reset-password') {
+  const store = new Store(join(resolve(env.DATA_DIR ?? './data'), 'relay.db'));
+  const name = process.argv[3] ?? '';
+  const user = name.includes('@') ? store.userByEmail(name) : store.userByUsername(name);
+  if (!user) {
+    console.error(name ? `没有账号「${name}」` : '用法：node main.js reset-password <用户名或邮箱>');
+    process.exit(1);
+  }
+  const password = token(9);
+  store.setPassword(user.id, await hashPassword(password));
+  store.deleteLogins(user.id);
+  store.db.close();
+  console.log(`账号 ${user.username} 的新密码：${password}\n已退出它在所有设备上的登录，请登录后在账号页修改密码。`);
+  process.exit(0);
+}
+
 // Written into install.sh and the home page, so only a plain origin is accepted (no path, no quotes).
 const publicOrigin = (env.PUBLIC_ORIGIN || 'http://127.0.0.1:18930').replace(/\/+$/, '');
 if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$|^https?:\/\/\[[0-9a-fA-F:]+\](:\d+)?$/.test(publicOrigin)) {
@@ -37,6 +58,8 @@ const relay = createRelay({
   mailer,
   // ICE_SERVERS: comma-separated stun:/turn: URLs; empty keeps the built-in list.
   iceServers: env.ICE_SERVERS ? [{urls: env.ICE_SERVERS.split(',').map(s => s.trim()).filter(Boolean)}] : undefined,
+  // TURN_URLS + TURN_SECRET: a coturn server with use-auth-secret.
+  turn: env.TURN_URLS && env.TURN_SECRET ? {urls: env.TURN_URLS.split(',').map(s => s.trim()).filter(Boolean), secret: env.TURN_SECRET} : undefined,
 });
 
 const port = Number(env.PORT ?? 18930);

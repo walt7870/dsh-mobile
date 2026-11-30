@@ -14,6 +14,7 @@ import {
   ASR_ENDPOINT,
   CLOSE,
   MAX_FRAME_BYTES,
+  MAX_SOCKET_BYTES,
   PROTOCOL,
   endpointAllowed,
   SESSION_EVENT_ENDPOINTS,
@@ -29,12 +30,15 @@ import {
 import type {ApiGateway, ConnectionService, DshContext, Peer} from './dsh.js';
 import {P2PLinks} from './p2p.js';
 import {Asr, AsrError} from './asr.js';
+import {Handshake, SecureChannel, fromBase64, prologue, toBase64} from '@dsh-mobile/protocol/e2e';
+import type {Identity} from './identity.js';
 
-export const BRIDGE_VERSION = '0.3.0';
+export const BRIDGE_VERSION = '0.4.0';
 
 export interface TunnelOptions {
   relayUrl: string;
   token: string;
+  identity: Identity;
   log: (message: string) => void;
   onState?: (state: TunnelState) => void;
   /** Extra namespaces the owner allowed (store.json `allowNamespaces`). */
@@ -54,6 +58,15 @@ interface ClientState {
   calls: Map<number, AbortController>;
   /** Where this client's answers go: the relay socket, or its own data channel. */
   send: (frame: DeviceFrame) => void;
+}
+
+/** Encryption with one phone connection, from its first handshake message on. */
+interface SecureState {
+  handshake?: Handshake;
+  channel?: SecureChannel;
+  phone?: string;
+  /** The phone's key is acceptable; nothing it sends counts before that. */
+  admitted: boolean;
 }
 
 interface ActiveStream {
@@ -103,7 +116,7 @@ export class Tunnel {
   private state: TunnelState = {kind: 'stopped'};
   private deviceName = '';
   private readonly p2p = new P2PLinks({
-    signal: (c, frame) => this.send({...frame, c} as DeviceToRelayFrame),
+    signal: (c, frame) => this.clients.get(c)?.send(frame),
     attach: (key, user, send) => {
       this.clients.set(key, {peer: this.newPeer(), streams: new Map(), calls: new Map(), send});
       this.options.log(`[dsh-mobile] direct (P2P) link open for ${user}`);
@@ -113,6 +126,8 @@ export class Tunnel {
     log: message => this.options.log(message),
   });
   private readonly users = new Map<string, string>();
+  private readonly secure = new Map<string, SecureState>();
+  private deviceId = '';
   readonly asr = new Asr({relayUrl: () => this.options.relayUrl, log: message => this.options.log(message)});
 
   constructor(
@@ -153,7 +168,7 @@ export class Tunnel {
     url.protocol = url.protocol === 'http:' ? 'ws:' : url.protocol === 'https:' ? 'wss:' : url.protocol;
     const socket = new WebSocket(url, PROTOCOL, {
       headers: {authorization: `Bearer ${this.options.token}`},
-      maxPayload: MAX_FRAME_BYTES,
+      maxPayload: MAX_SOCKET_BYTES,
       handshakeTimeout: 15_000,
       perMessageDeflate: {threshold: 1024, zlibDeflateOptions: {level: 4}},
     });
@@ -163,7 +178,7 @@ export class Tunnel {
       this.attempt = 0;
       this.send({
         t: 'device.info',
-        info: {hostname: hostname(), platform: platform(), dshVersion: dshVersion(), bridgeVersion: BRIDGE_VERSION},
+        info: {hostname: hostname(), platform: platform(), dshVersion: dshVersion(), bridgeVersion: BRIDGE_VERSION, e2e: 1},
       });
       clearInterval(this.heartbeat);
       this.heartbeat = setInterval(() => {
@@ -235,11 +250,12 @@ export class Tunnel {
     switch (frame.t) {
       case 'welcome':
         this.deviceName = frame.deviceName;
+        this.deviceId = frame.deviceId;
         this.setState({kind: 'online', deviceName: frame.deviceName, clients: this.clients.size});
         return;
       case 'client.open': {
         const c = frame.c;
-        this.clients.set(c, {peer: this.newPeer(), streams: new Map(), calls: new Map(), send: f => this.send({...f, c} as DeviceToRelayFrame)});
+        this.addClient(c);
         this.users.set(c, frame.user.username);
         this.options.log(`[dsh-mobile] phone connected (${frame.user.username})`);
         this.setState({kind: 'online', deviceName: this.deviceName, clients: this.clients.size});
@@ -248,19 +264,117 @@ export class Tunnel {
       case 'client.close':
         this.p2p.close(frame.c);
         this.users.delete(frame.c);
+        this.secure.delete(frame.c);
         await this.dropClient(frame.c);
         this.setState({kind: 'online', deviceName: this.deviceName, clients: this.clients.size});
         return;
+      case 'e2e.hs':
+        return this.shake(frame.c, frame.n, frame.d);
+      case 'e2e': {
+        const state = this.secure.get(frame.c);
+        if (!state?.channel) {
+          this.send({t: 'e2e.reset', c: frame.c});
+          return;
+        }
+        if (!state.admitted) return;
+        let inner: AppFrame;
+        try {
+          inner = state.channel.open(frame.d) as AppFrame;
+        } catch {
+          // Out of step or tampered with: start over.
+          return this.resetClient(frame.c);
+        }
+        return this.fromPhone(frame.c, inner);
+      }
+      default:
+        // Unencrypted: only from pages older than this plugin, and never once locked or encrypted.
+        if (this.secure.has(frame.c)) return;
+        if (this.options.identity.locked) {
+          const error = failure('bridge/locked', '这台电脑只接受已信任的手机，请刷新页面');
+          if (frame.t === 'rpc') this.send({t: 'rpc.result', c: frame.c, id: frame.id, result: {ok: false, error}});
+          else if (frame.t === 'open') this.send({t: 'error', c: frame.c, sid: frame.sid, error});
+          return;
+        }
+        return this.fromPhone(frame.c, frame);
+    }
+  }
+
+  /** What the phone asked for, once any encryption is off. */
+  private async fromPhone(c: string, frame: AppFrame): Promise<void> {
+    switch (frame.t) {
       case 'p2p.offer':
-        return this.p2p.offer(frame.c, this.users.get(frame.c) ?? 'phone', frame.sdp, frame.iceServers);
+        return this.p2p.offer(c, this.users.get(c) ?? 'phone', frame.sdp, frame.iceServers);
       case 'p2p.ice':
-        return this.p2p.ice(frame.c, frame.candidate);
+        return this.p2p.ice(c, frame.candidate);
       case 'p2p.close':
-        this.p2p.close(frame.c);
+        this.p2p.close(c);
         return;
       default:
-        return this.handle(frame.c, frame);
+        return this.handle(c, frame);
     }
+  }
+
+  private addClient(c: string): void {
+    const client: ClientState = {
+      peer: this.newPeer(),
+      streams: new Map(),
+      calls: new Map(),
+      send: frame => {
+        if (this.clients.get(c) !== client) return; // from before the last handshake
+        const state = this.secure.get(c);
+        if (!state) this.send({...frame, c} as DeviceToRelayFrame);
+        else if (state.channel) this.send({t: 'e2e', c, d: state.channel.seal(frame)});
+      },
+    };
+    this.clients.set(c, client);
+  }
+
+  /** One handshake message from a phone (Noise XX, this side responds). */
+  private async shake(c: string, n: number, d: string): Promise<void> {
+    if (!this.clients.has(c) || typeof d !== 'string') return;
+    try {
+      if (n === 1) {
+        // Whatever this connection ran before belongs to the previous session.
+        this.p2p.close(c);
+        const old = this.dropClient(c);
+        this.addClient(c);
+        const handshake = new Handshake(false, this.options.identity.keys, prologue(this.deviceId));
+        this.secure.set(c, {handshake, admitted: false});
+        handshake.read1(fromBase64(d));
+        this.send({t: 'e2e.hs', c, n: 2, d: toBase64(handshake.write2())});
+        return await old;
+      }
+      const state = this.secure.get(c);
+      if (n !== 3 || !state?.handshake) return;
+      const hello = JSON.parse(new TextDecoder().decode(state.handshake.read3(fromBase64(d)))) as {name?: unknown};
+      const name = typeof hello.name === 'string' && hello.name ? hello.name.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) : '手机';
+      state.phone = Buffer.from(state.handshake.remoteStatic).toString('hex');
+      state.channel = new SecureChannel(state.handshake, 'computer');
+      state.handshake = undefined;
+      state.admitted = this.options.identity.admit(state.phone, name);
+      this.clients.get(c)?.send({t: state.admitted ? 'e2e.ready' : 'e2e.denied'});
+      if (!state.admitted) this.options.log(`[dsh-mobile] refused an unknown phone (${name}); /mobile phones`);
+    } catch (error) {
+      this.secure.set(c, {admitted: false});
+      this.options.log(`[dsh-mobile] e2e handshake failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** After the accepted phones changed: everyone shakes hands again and is checked anew. */
+  async recheckPhones(): Promise<void> {
+    for (const c of [...this.clients.keys()].filter(k => !k.endsWith('#p2p'))) {
+      await this.resetClient(c);
+    }
+  }
+
+  /** End what a connection runs. One that was encrypted stays silent until a new handshake: never plain text. */
+  private async resetClient(c: string): Promise<void> {
+    this.p2p.close(c);
+    const dropped = this.dropClient(c);
+    this.addClient(c);
+    if (this.secure.has(c)) this.secure.set(c, {admitted: false});
+    this.send({t: 'e2e.reset', c});
+    await dropped;
   }
 
   /** One DSH call or stream control from a client, over the relay or its data channel. */
@@ -387,6 +501,7 @@ export class Tunnel {
   private async dropAllClients(): Promise<void> {
     this.p2p.closeAll();
     this.users.clear();
+    this.secure.clear();
     await Promise.all([...this.clients.keys()].map(c => this.dropClient(c)));
   }
 }

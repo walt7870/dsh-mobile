@@ -10,6 +10,9 @@ export const IS_OFFICIAL = here === OFFICIAL;
 export const SITE_URL = `${here}/`;
 export const SITE_LABEL = SITE_URL.replace(/^https?:\/\//, '');
 export const INSTALL_COMMAND = `curl -fsSL ${here}/install.sh | bash`;
+export const INSTALL_COMMAND_WINDOWS = `irm ${here}/install.ps1 | iex`;
+/** The official Android app; it can be pointed at any server. */
+export const OFFICIAL_APK = `${OFFICIAL}/download/dsh-mobile.apk`;
 
 /** `/mobile pair <code>`; the plugin defaults to the official server, so other servers are named. */
 export const pairCommand = (code: string) => `/mobile pair ${code}${IS_OFFICIAL ? '' : ` ${SITE_URL}`}`;

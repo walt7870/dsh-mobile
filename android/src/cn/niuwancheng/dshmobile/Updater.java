@@ -34,8 +34,8 @@ import java.net.URL;
  * (icon, version), so this is how it gets updated.
  */
 final class Updater {
-    static final String MANIFEST_URL = "https://www.niuwancheng.cn/dsh/download/manifest.json";
-    static final String APK_URL = "https://www.niuwancheng.cn/dsh/download/dsh-mobile.apk";
+    static final String MANIFEST_URL = Server.OFFICIAL + "download/manifest.json";
+    static final String APK_URL = Server.OFFICIAL + "download/dsh-mobile.apk";
     static final String INSTALL_ACTION = "cn.niuwancheng.dshmobile.INSTALL_STATUS";
     private static final long AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
 

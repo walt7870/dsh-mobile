@@ -24,7 +24,8 @@ export type AppFrame =
   | {t: 'upend'; sid: number}
   | {t: 'cancel'; sid: number}
   | {t: 'ping'}
-  | P2PAppSignal;
+  | P2PAppSignal
+  | E2EFrame;
 
 /** Frames the device sends towards one app connection (the relay strips `c`). */
 export type DeviceFrame =
@@ -32,7 +33,14 @@ export type DeviceFrame =
   | {t: 'item'; sid: number; value: unknown}
   | {t: 'end'; sid: number}
   | {t: 'error'; sid: number; error: RemoteFailure}
-  | P2PDeviceSignal;
+  | P2PDeviceSignal
+  | E2EFrame
+  | E2EDeviceFrame;
+
+/** Handshake messages and sealed frames (see e2e.ts); opaque to the relay. */
+export type E2EFrame = {t: 'e2e.hs'; n: 1 | 2 | 3; d: string} | {t: 'e2e'; d: string};
+/** `ready` and `denied` only count inside a sealed frame; `reset`: no session here, shake hands again. */
+export type E2EDeviceFrame = {t: 'e2e.ready'} | {t: 'e2e.denied'} | {t: 'e2e.reset'};
 
 /** Frames the relay itself sends to an app connection. */
 export type RelayToAppFrame =
@@ -72,6 +80,8 @@ export interface DeviceHostInfo {
   platform: string;
   dshVersion?: string;
   bridgeVersion: string;
+  /** 1: the plugin speaks end-to-end encryption. */
+  e2e?: number;
 }
 
 export interface DeviceInfo {
@@ -104,6 +114,8 @@ export function endpointAllowed(endpoint: string, extra: readonly string[] = [])
 }
 
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+/** On the sockets: a sealed frame is base64 of the above. */
+export const MAX_SOCKET_BYTES = 12 * 1024 * 1024;
 
 /** WebSocket close codes used by the relay. */
 export const CLOSE = {

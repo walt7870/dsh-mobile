@@ -52,8 +52,8 @@ const TEXT = {
       ['配对 · 转发 · 信令', '按账号转发 · 交换直连信息'],
       ['网站 · 下载 · 模型镜像', '官网、APK、插件包、语音模型'],
     ],
-    relayNote: 'SQLite 只存账号与设备，不存会话内容',
-    desk: ['电脑', 'DSH 桌面版 + dsh-mobile-bridge'],
+    relayNote: '只存账号与设备 · 转发内容端到端加密',
+    desk: ['电脑', 'DSH 桌面版 + dsh-suixing'],
     deskRows: [
       ['连接', '主动连出中转 · WebRTC（werift）'],
       ['接口白名单', '会话 · 工作区 · 技能 · 审批 · 提问'],
@@ -81,8 +81,8 @@ const TEXT = {
       ['Pairing · forwarding · signaling', 'Per-account routing · WebRTC offers'],
       ['Site · downloads · model mirror', 'Website, APK, plugin, speech model'],
     ],
-    relayNote: 'SQLite: accounts and devices, no sessions',
-    desk: ['Computer', 'DSH desktop + dsh-mobile-bridge'],
+    relayNote: 'Accounts only · forwards end-to-end encrypted',
+    desk: ['Computer', 'DSH desktop + dsh-suixing'],
     deskRows: [
       ['Connection', 'Dials out to relay · WebRTC (werift)'],
       ['Endpoint allowlist', 'Sessions · workspaces · approvals'],

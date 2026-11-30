@@ -24,11 +24,11 @@ import android.webkit.WebViewClient;
 import java.util.Locale;
 
 /**
- * DSH 随行 for Android: the web app at https://www.niuwancheng.cn/dsh/ in a full-screen WebView.
+ * DSH 随行 for Android: the web app of the chosen server (see Server) in a full-screen WebView.
  * Pages of the app and Feishu sign-in stay inside; every other link opens in the browser.
  */
 public class MainActivity extends Activity {
-    static final String HOME = "https://www.niuwancheng.cn/dsh/";
+    private boolean clearHistory = false;
     private WebView web;
     private Updater updater;
     private boolean showingError = false;
@@ -54,6 +54,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void checkUpdate() {
             runOnUiThread(() -> updater.check(true));
+        }
+
+        /** Ask for another server address (native dialog; the page cannot set it). */
+        @JavascriptInterface
+        public void changeServer() {
+            runOnUiThread(() -> Server.choose(MainActivity.this));
         }
 
         /** Whether a text-to-speech engine is installed (the page hides read-aloud otherwise). */
@@ -142,7 +148,7 @@ public class MainActivity extends Activity {
                 boolean mic = false;
                 for (String r : request.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) mic = true;
                 Uri origin = request.getOrigin();
-                if (!mic || !"https".equals(origin.getScheme()) || !"www.niuwancheng.cn".equals(origin.getHost())) {
+                if (!mic || !"https".equals(origin.getScheme()) || !Server.sameOrigin(Uri.parse(Server.home(MainActivity.this)), origin)) {
                     request.deny();
                     return;
                 }
@@ -159,6 +165,11 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                if (showingError && "dshm".equals(uri.getScheme())) { // buttons of the offline page
+                    if ("server".equals(uri.getHost())) Server.choose(MainActivity.this);
+                    else openHome();
+                    return true;
+                }
                 if (inApp(uri)) return false;
                 openExternal(uri);
                 return true;
@@ -166,7 +177,14 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                showingError = false;
+                if (url != null && url.startsWith("http")) showingError = false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!clearHistory || showingError) return;
+                clearHistory = false;
+                view.clearHistory(); // back must not lead to the previous server
             }
 
             @Override
@@ -180,13 +198,13 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new AppBridge(), "DSHApp");
         // The app's own APK is installed through the updater; other downloads go to the browser.
         web.setDownloadListener((url, userAgent, contentDisposition, mimetype, length) -> {
-            if (url.contains("/dsh/download/dsh-mobile.apk")) updater.start(0);
+            if (url.equals(Updater.APK_URL) || url.equals(Server.home(this) + "download/dsh-mobile.apk")) updater.start(0);
             else openExternal(Uri.parse(url));
         });
 
         Uri data = getIntent() != null ? getIntent().getData() : null;
         if (state != null) web.restoreState(state);
-        else web.loadUrl(data != null && inApp(data) ? data.toString() : HOME);
+        else web.loadUrl(data != null && inApp(data) ? data.toString() : Server.home(this));
     }
 
     @Override
@@ -200,14 +218,16 @@ public class MainActivity extends Activity {
         if (data != null && inApp(data)) web.loadUrl(data.toString());
     }
 
-    static boolean inApp(Uri uri) {
+    void openHome() {
+        clearHistory = true;
+        web.loadUrl(Server.home(this));
+    }
+
+    boolean inApp(Uri uri) {
+        if (Server.owns(this, uri)) return true;
         String scheme = uri.getScheme();
         String host = uri.getHost();
         if (!"https".equals(scheme) || host == null) return false;
-        if (host.equals("www.niuwancheng.cn")) {
-            String path = uri.getPath();
-            return path != null && (path.equals("/dsh") || path.startsWith("/dsh/"));
-        }
         // Feishu sign-in pages.
         return host.equals("feishu.cn") || host.endsWith(".feishu.cn") || host.endsWith(".larksuite.com") || host.endsWith(".feishucdn.com");
     }
@@ -223,7 +243,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (showingError) {
-            web.loadUrl(HOME);
+            openHome();
         } else if (web.canGoBack()) {
             web.goBack();
         } else {
@@ -244,7 +264,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updater.onResume();
-        updater.check(false);
+        if (Server.official(this)) updater.check(false); // with another server, only when asked from the account page
     }
 
     @Override
@@ -274,6 +294,6 @@ public class MainActivity extends Activity {
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         + "<style>body{font-family:-apple-system,'PingFang SC',sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;color:#1b1c1a;background:#f6f6f3;text-align:center}"
         + "@media(prefers-color-scheme:dark){body{background:#121412;color:#e9ebe6}}"
-        + "a{display:inline-block;margin-top:16px;padding:12px 24px;border-radius:8px;background:#155e54;color:#fff;text-decoration:none}</style></head>"
-        + "<body><div><h2>无法连接</h2><p>请检查网络后重试。</p><a href='" + HOME + "'>重试</a></div></body></html>";
+        + "a{display:inline-block;margin-top:16px;padding:12px 24px;border-radius:8px;background:#155e54;color:#fff;text-decoration:none}a.s{background:none;color:inherit}</style></head>"
+        + "<body><div><h2>无法连接</h2><p>请检查网络后重试。</p><a href='dshm://retry'>重试</a><br><a class='s' href='dshm://server'>更换服务器</a></div></body></html>";
 }

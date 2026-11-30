@@ -86,7 +86,9 @@ If you already run nginx, leave out `--profile https` and proxy to `127.0.0.1:18
 
 **Close registration once your accounts exist**: add `ALLOW_REGISTER=false` to `.env` and run `docker compose up -d` (with `--profile https` for D).
 
-On the phone, use Safari (iPhone) or Chrome (Android) and "Add to Home Screen". The public Android package only connects to the public service; to get your own, change the addresses in `android/` and build it.
+On Android, install the [official app](https://www.niuwancheng.cn/dsh/download/dsh-mobile.apk) (1.0.4+) and enter your address under 使用自己的服务器 on the sign-in page, or use Chrome's "Add to Home Screen". On iPhone, use Safari's "Add to Home Screen".
+
+On a Windows computer run `irm https://your-address/dsh/install.ps1 | iex` in PowerShell.
 
 ## Maintenance
 
@@ -97,9 +99,10 @@ For D, write `docker compose --profile https …`.
 | Status / logs | `docker compose ps`, `docker compose logs -f relay` |
 | Upgrade | `git pull && docker compose up -d --build` |
 | Back up (accounts and devices; no sessions) | `docker compose stop relay && docker compose cp relay:/data ./backup && docker compose start relay` |
+| Reset a password | `docker compose exec relay node main.js reset-password <user>` |
 | Stop | `docker compose down` (`-v` deletes the accounts) |
 
-After upgrading the service, run the install command on the computer again and restart DSH to update the plugin; no need to pair again.
+After upgrading the service, send `/mobile update` in DSH on the computer and restart DSH; no need to pair again (the phone reminds you).
 
 ## Options (in `.env`)
 
@@ -108,7 +111,10 @@ After upgrading the service, run the install command on the computer again and r
 | `ALLOW_REGISTER` | Whether sign-up is open, default `true` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email codes for sign-up; without them no email is needed |
 | `FEISHU_APP_ID`, `FEISHU_APP_SECRET` | Feishu sign-in; redirect URL `{PUBLIC_ORIGIN}/dsh/api/auth/feishu/callback` |
-| `ICE_SERVERS` | Comma-separated STUN URLs; defaults to a built-in list. TURN with a username and password is not supported yet |
+| `ICE_SERVERS` | Comma-separated STUN URLs; defaults to a built-in list |
+| `TURN_URLS`, `TURN_SECRET` | Optional TURN for when hole punching fails (still encrypted), see below |
+
+**TURN (optional)**: only for a Linux server with a public address. Without it the service itself forwards. Add `TURN_SECRET=<long random string>` and `TURN_URLS=turn:your-domain:3478` to `.env`, open 3478 (TCP/UDP) and 49160–49200 (UDP), and start with `--profile turn`
 
 The computer downloads the speech model (26 MB) from Hugging Face on first use. To mirror it: `node scripts/fetch-asr-model.mjs` downloads it and prints the folder; then `docker compose exec relay mkdir -p /data/models` and `docker compose cp <folder> relay:/data/models/`.
 
@@ -123,4 +129,6 @@ The computer downloads the speech model (26 MB) from Hugging Face on first use. 
 | 电脑不在线 (computer offline) | DSH is closed or the plugin is missing; send `/mobile status` on the computer |
 | Always 经服务器 (relayed) | The two networks cannot connect directly; everything still works |
 | Going back to the public service | Send `/mobile forget` on the computer first, then pair with a code from the public site |
-| Forgot the password | There is no recovery yet; the administrator can only back up and recreate the data |
+| Forgot the password | With mail: 忘记密码？ on the sign-in page; without: the administrator runs the reset command above |
+| 安全码变了 (safety code changed) | Normal after reinstalling the plugin: compare it with `/mobile status` first. Otherwise do not continue |
+| 还不信任这部手机 (phone not trusted) | `/mobile lock` is on; send the `/mobile allow …` shown on the page |

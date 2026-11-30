@@ -7,8 +7,10 @@
  * - Search filters titles across folders and opens every folder with a match.
  */
 import {ConnectionBadge} from '../components/Connection';
+import {CopyLine, olderThan, useDownloads} from '../components/Guide';
+import {INSTALL_COMMAND} from '../lib/site';
 import {useEffect, useState} from 'preact/hooks';
-import {ChevronDown, CircleHelp, Folder, LaptopMinimal, Pin, Plus, RefreshCw, Search, UserRound, WifiOff, X} from 'lucide-preact';
+import {ChevronDown, CircleHelp, Folder, LaptopMinimal, Pin, Plus, RefreshCw, Search, ShieldAlert, UserRound, WifiOff, X} from 'lucide-preact';
 import {desktopFor, type Desktop, type SessionRow, type Workspace} from '../lib/desktop';
 import {go} from '../lib/router';
 import {Alert, CenterState, Sheet, Spinner, TopBar, relativeTime} from '../components/ui';
@@ -34,6 +36,10 @@ export function statusText(desktop: Desktop): string {
       return '登录已失效';
     case 'removed':
       return '这台电脑已被移除';
+    case 'key-changed':
+      return '安全码变了，已停止连接';
+    case 'not-trusted':
+      return '这台电脑还不信任这部手机';
   }
 }
 
@@ -128,6 +134,10 @@ export function Sessions(props: {deviceId: string}) {
         如需继续使用，请重新配对。
       </CenterState>
     );
+  } else if (desktop.status === 'key-changed') {
+    body = <KeyChanged desktop={desktop} />;
+  } else if (desktop.status === 'not-trusted') {
+    body = <NotTrusted desktop={desktop} />;
   } else if (desktop.status === 'desktop-offline' && !desktop.loaded) {
     const seen = desktop.link.device?.lastSeen;
     body = (
@@ -249,7 +259,10 @@ export function Sessions(props: {deviceId: string}) {
           }
         />
       )}
-      <main class="content">{body}</main>
+      <main class="content">
+        <PluginUpdate desktop={desktop} />
+        {body}
+      </main>
       {desktop.loaded && online && desktop.workspaces.length > 0 && !searching ? (
         <button class="fab" aria-label="新建会话" onClick={() => setChoosing(true)} disabled={creating !== null}>
           {creating ? <Spinner label="正在新建" /> : <Plus size={24} />}
@@ -372,6 +385,84 @@ function ListSkeleton() {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The computer is not (provably) the one this phone connected to before. */
+export function KeyChanged(props: {desktop: Desktop}) {
+  const {link} = props.desktop;
+  const code = link.newSafety;
+  const [sure, setSure] = useState(false);
+  return (
+    <CenterState
+      icon={<ShieldAlert size={36} strokeWidth={1.5} />}
+      title={code ? '这台电脑的安全码变了' : '端到端加密不可用'}
+      action={
+        <div class="center-body">
+          {code ? (
+            <>
+              <p>可能是电脑重装了插件，也可能有人在冒充这台电脑。请在电脑的 DSH 里运行 <code>/mobile status</code>，确认安全码是否为：</p>
+              <p class="safety-code">{code}</p>
+            </>
+          ) : (
+            <p>这台电脑以前支持端到端加密，现在没有了。可能是插件换回了旧版本，也可能是服务器隐藏了它。建议在电脑上更新插件。</p>
+          )}
+          <label class="check-line">
+            <input type="checkbox" checked={sure} onChange={e => setSure(e.currentTarget.checked)} />
+            {code ? '我已核对，两边的安全码一致' : '我知道原因，允许不加密地经服务器连接'}
+          </label>
+          <button class="btn primary" disabled={!sure} onClick={() => link.trustAgain()}>
+            继续连接
+          </button>
+        </div>
+      }
+    />
+  );
+}
+
+/** `/mobile lock` is on and this phone is not on the list. */
+export function NotTrusted(props: {desktop: Desktop}) {
+  const command = `/mobile allow ${props.desktop.link.myCode}`;
+  return (
+    <CenterState
+      icon={<ShieldAlert size={36} strokeWidth={1.5} />}
+      title="这台电脑还不信任这部手机"
+      action={
+        <div class="center-body">
+          <p>电脑开启了「只允许信任的手机」。在电脑的任意 DSH 会话里发送：</p>
+          <CopyLine text={command} label="复制命令" />
+          <p>允许后这里会自动连上。</p>
+        </div>
+      }
+    />
+  );
+}
+
+/** The computer runs an older plugin than this server offers. */
+function PluginUpdate(props: {desktop: Desktop}) {
+  const {plugin, loaded} = useDownloads();
+  const current = props.desktop.link.device?.host?.bridgeVersion;
+  const key = `dshm:plugin:${plugin?.version}`;
+  const [hidden, setHidden] = useState(false);
+  if (!loaded || !plugin || !current || props.desktop.status !== 'online' || !olderThan(current, plugin.version) || hidden || localStorage.getItem(key)) return null;
+  const canUpdate = !olderThan(current, '0.4.0');
+  return (
+    <div class="plugin-update" role="status">
+      <div>
+        <b>电脑插件有新版本 {plugin.version}</b>
+        <span>{canUpdate ? '在电脑的 DSH 会话里发送，然后重启 DSH：' : '在电脑终端运行，然后重启 DSH（不用重新配对）：'}</span>
+      </div>
+      <CopyLine text={canUpdate ? '/mobile update' : INSTALL_COMMAND} label="复制更新命令" />
+      <button
+        class="btn small"
+        onClick={() => {
+          localStorage.setItem(key, '1');
+          setHidden(true);
+        }}
+      >
+        这个版本不再提醒
+      </button>
     </div>
   );
 }

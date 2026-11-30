@@ -2,6 +2,7 @@
 // with the desktop plugin package, the Android app and manifest.json (versions and sizes).
 import {copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -21,12 +22,13 @@ run('pnpm', ['--filter', '@dsh-mobile/app', 'exec', 'vite', 'build', '--ssr', 's
   rmSync(`${root}packages/app/dist-ssr`, {recursive: true, force: true});
 }
 copyFileSync(`${root}site/install.sh`, `${out}/install.sh`);
+copyFileSync(`${root}site/install.ps1`, `${out}/install.ps1`);
 
 const dl = `${out}/download`;
 mkdirSync(dl, {recursive: true});
-run('pnpm', ['--filter', 'dsh-mobile-bridge', 'build']);
+run('pnpm', ['--filter', 'dsh-suixing', 'build']);
 execFileSync('npm', ['pack', '--silent', '--pack-destination', dl], {cwd: `${root}packages/bridge`, stdio: ['ignore', 'pipe', 'inherit']});
-renameSync(`${dl}/${readdirSync(dl).find(f => f.endsWith('.tgz'))}`, `${dl}/dsh-mobile-bridge.tgz`);
+renameSync(`${dl}/${readdirSync(dl).find(f => f.endsWith('.tgz'))}`, `${dl}/dsh-suixing.tgz`);
 
 if (process.env.SKIP_APK !== '1') run('bash', [`${root}android/build.sh`]);
 const apk = `${root}android/out/dsh-mobile.apk`;
@@ -45,7 +47,7 @@ writeFileSync(
   JSON.stringify(
     {
       ...(hasApk ? {apk: {version: apkVersion, versionCode: apkCode, bytes: statSync(apk).size, notes: apkNotes}} : {}),
-      plugin: {version: pluginVersion, bytes: statSync(`${dl}/dsh-mobile-bridge.tgz`).size},
+      plugin: {version: pluginVersion, bytes: statSync(`${dl}/dsh-suixing.tgz`).size, sha256: createHash('sha256').update(readFileSync(`${dl}/dsh-suixing.tgz`)).digest('hex')},
     },
     null,
     2

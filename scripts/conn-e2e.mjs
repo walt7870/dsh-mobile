@@ -58,33 +58,28 @@ const browser = await chromium.launch({
 const ctx = await browser.newContext({colorScheme: process.env.DARK ? 'dark' : 'light', viewport: {width: 390, height: 844}, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'zh-CN'});
 await ctx.addCookies([{name: cookie.split('=')[0], value: cookie.split('=').slice(1).join('='), url: origin}]);
 // P2P_FAIL=1: neither side learns the other's ICE candidates (signaled or inside the SDP), so the
-// direct channel cannot open. P2P_FAIL=once: only the first attempt is blocked.
-// Sockets are kept in window.__ws so a test can make the computer drop a working direct link.
-await ctx.addInitScript(() => {
-  const send = WebSocket.prototype.send;
-  window.__ws = [];
-  WebSocket.prototype.send = function (data) {
-    if (!window.__ws.includes(this)) window.__ws.push(this);
-    return send.call(this, data);
-  };
-});
+// direct channel cannot open. P2P_FAIL=once: only the first attempt is blocked. Signaling travels
+// encrypted, so this hooks RTCPeerConnection rather than the socket.
 if (process.env.P2P_FAIL) {
   await ctx.addInitScript(once => {
     let offers = 0;
     const blocked = () => !once || offers <= 1;
-    const send = WebSocket.prototype.send;
     const strip = sdp => sdp.replace(/a=candidate:[^\r\n]*\r?\n/g, '');
-    WebSocket.prototype.send = function (data) {
-      if (typeof data === 'string' && data.includes('"p2p.offer"')) offers += 1;
-      if (!blocked()) return send.call(this, data);
-      if (typeof data === 'string' && data.includes('"p2p.ice"')) return;
-      if (typeof data === 'string' && data.includes('"p2p.offer"')) {
-        const frame = JSON.parse(data);
-        frame.sdp = strip(frame.sdp);
-        data = JSON.stringify(frame);
-      }
-      return send.call(this, data);
+    const P = RTCPeerConnection.prototype;
+    const createOffer = P.createOffer;
+    P.createOffer = function (...args) {
+      offers += 1;
+      return createOffer.apply(this, args);
     };
+    const local = Object.getOwnPropertyDescriptor(P, 'localDescription');
+    Object.defineProperty(P, 'localDescription', {get() {
+      const d = local.get.call(this);
+      return d && blocked() ? {type: d.type, sdp: strip(d.sdp)} : d;
+    }});
+    const onIce = Object.getOwnPropertyDescriptor(P, 'onicecandidate');
+    Object.defineProperty(P, 'onicecandidate', {set(fn) {
+      onIce.set.call(this, e => blocked() || fn(e));
+    }});
     const addIce = RTCPeerConnection.prototype.addIceCandidate;
     RTCPeerConnection.prototype.addIceCandidate = function (c) {
       return blocked() ? Promise.resolve() : addIce.call(this, c);
@@ -161,7 +156,7 @@ await page.keyboard.press('Escape');
 
 // 1b) the computer drops a working direct link: back on direct within a few seconds, session still live
 await page.waitForTimeout(600);
-await page.evaluate(() => window.__ws.filter(w => w.readyState === 1).at(-1).send(JSON.stringify({t: 'p2p.close'})));
+children[1].kill('SIGUSR2');
 const tDrop = Date.now();
 await page.waitForFunction(() => document.querySelector('.chat .via')?.textContent !== '直连', null, {timeout: 40000});
 console.log('noticed the drop after', Date.now() - tDrop, 'ms');

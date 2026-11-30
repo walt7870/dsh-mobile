@@ -5,7 +5,8 @@
  * `stream(endpoint, args, onItem)` returns a handle; when the socket or the desktop drops, every
  * open stream receives `onEnd(error)` and the owner reopens it after `status` turns `online`.
  */
-import {DEFAULT_ICE_SERVERS, P2P_CHANNEL, Reassembler, fragment, type AppFrame, type DeviceInfo, type IceServer, type PublicUser, type RelayToAppFrame, type RemoteFailure} from '@dsh-mobile/protocol';
+import {DEFAULT_ICE_SERVERS, P2P_CHANNEL, Reassembler, fragment, type AppFrame, type DeviceInfo, type IceCandidateInit, type IceServer, type PublicUser, type RelayToAppFrame, type RemoteFailure} from '@dsh-mobile/protocol';
+import {Handshake, SecureChannel, fromBase64, keyPair, phoneCode, prologue, safetyCode, toBase64, type KeyPair} from '@dsh-mobile/protocol/e2e';
 import {BASE, api} from './api';
 
 export type Transport = 'relay' | 'p2p';
@@ -34,11 +35,19 @@ export function setP2PPreferred(on: boolean): void {
 }
 
 let iceServers: Promise<IceServer[]> | undefined;
+let iceAt = 0;
 function getIceServers(): Promise<IceServer[]> {
-  iceServers ??= api
-    .config()
-    .then(c => (c.iceServers?.length ? c.iceServers : DEFAULT_ICE_SERVERS))
-    .catch(() => DEFAULT_ICE_SERVERS);
+  // TURN credentials in the answer expire after 12 hours.
+  if (!iceServers || Date.now() - iceAt > 6 * 3600_000) {
+    iceAt = Date.now();
+    iceServers = api
+      .ice()
+      .then(c => (c.iceServers.length ? c.iceServers : DEFAULT_ICE_SERVERS))
+      .catch(() => {
+        iceAt = 0;
+        return DEFAULT_ICE_SERVERS;
+      });
+  }
   return iceServers;
 }
 
@@ -53,7 +62,17 @@ export interface PathDetails {
   rttMs?: number;
 }
 
-export type LinkStatus = 'connecting' | 'online' | 'desktop-offline' | 'offline' | 'unauthorized' | 'removed';
+export type LinkStatus =
+  | 'connecting'
+  | 'online'
+  | 'desktop-offline'
+  | 'offline'
+  | 'unauthorized'
+  | 'removed'
+  /** The computer's key differs from the remembered one, or encryption it had is suddenly missing. */
+  | 'key-changed'
+  /** The computer only accepts phones it knows, and this is not one of them. */
+  | 'not-trusted';
 
 export class RemoteError extends Error {
   constructor(
@@ -79,6 +98,56 @@ interface OpenStream {
 
 type Listener = () => void;
 
+/** How long the handshake with the computer may take before the connection starts over. */
+const HANDSHAKE_MS = 10_000;
+const KEY = 'dshm:key';
+const PIN = 'dshm:pin:';
+
+let phoneKeys: KeyPair | undefined;
+/** This browser's own long-lived key. */
+function myKeys(): KeyPair {
+  if (phoneKeys) return phoneKeys;
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(KEY);
+  } catch {
+    // private mode: a key for this page load
+  }
+  phoneKeys = saved && /^[A-Za-z0-9+/]{43}=$/.test(saved) ? keyPair(fromBase64(saved)) : keyPair();
+  if (!saved) {
+    try {
+      localStorage.setItem(KEY, toBase64(phoneKeys.secret));
+    } catch {
+      // as above
+    }
+  }
+  return phoneKeys;
+}
+
+function pinned(deviceId: string): string | null {
+  try {
+    return localStorage.getItem(PIN + deviceId);
+  } catch {
+    return null;
+  }
+}
+
+function pin(deviceId: string, key: string | null): void {
+  try {
+    if (key) localStorage.setItem(PIN + deviceId, key);
+    else localStorage.removeItem(PIN + deviceId);
+  } catch {
+    // private mode: not remembered
+  }
+}
+
+/** What the computer lists this phone as. */
+function phoneName(): string {
+  const ua = navigator.userAgent;
+  const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : '浏览器';
+  return /DSHMobileApp/.test(ua) ? `${kind} App` : `${kind} 浏览器`;
+}
+
 export class DeviceLink {
   status: LinkStatus = 'connecting';
   /** Which path new calls take; bumps `transportVersion` when it changes so owners reopen streams. */
@@ -93,7 +162,16 @@ export class DeviceLink {
   p2pRetryAt: number | undefined;
   /** Why the last attempt failed: the network, or the computer declined it. */
   p2pFailedBy: 'network' | 'desktop' = 'network';
+  /** The data channel runs through a TURN server: still encrypted, but not direct. */
+  viaTurn = false;
   private pongWaiters: (() => void)[] = [];
+  /** End-to-end encryption over the relay: the handshake under way, or the session. */
+  private handshake: Handshake | undefined;
+  private channel: SecureChannel | undefined;
+  /** This connection is encrypted (or must be): nothing goes out, and nothing counts, in the clear. */
+  private encrypted = false;
+  private handshakeTimer: number | undefined;
+  private computerKey: Uint8Array | undefined;
   private readonly joiner = new Reassembler();
   device: DeviceInfo | null = null;
   user: PublicUser | null = null;
@@ -128,6 +206,27 @@ export class DeviceLink {
     return this.p2pRetryAt ? 'failed' : 'idle';
   }
 
+  /** Encrypted end to end, and the code both ends show for the computer's key. */
+  get safety(): string | null {
+    return this.computerKey && this.channel ? safetyCode(this.computerKey) : null;
+  }
+
+  /** While `key-changed`: the code of the key the computer presents now, if it presented one. */
+  get newSafety(): string | null {
+    return this.status === 'key-changed' && this.computerKey ? safetyCode(this.computerKey) : null;
+  }
+
+  /** What the computer's `/mobile allow` takes for this phone. */
+  get myCode(): string {
+    return phoneCode(myKeys().public);
+  }
+
+  /** The user checked the code (or knows why encryption is gone): start over with what is there now. */
+  trustAgain(): void {
+    pin(this.deviceId, this.computerKey ? toBase64(this.computerKey) : null);
+    this.ws?.close(4000);
+  }
+
   /** Try the direct channel again now instead of waiting for the next automatic attempt. */
   retryP2P(): void {
     if (this.transport === 'p2p' || this.p2pTrying) return;
@@ -149,9 +248,11 @@ export class DeviceLink {
         });
         if (!pair) stats.forEach((v: any) => v.type === 'candidate-pair' && v.state === 'succeeded' && (v.nominated || !pair) && (pair = v));
         if (!pair) return {};
-        const local = stats.get(pair.localCandidateId)?.candidateType;
+        const mine = stats.get(pair.localCandidateId);
+        const local = mine?.candidateType;
         const remote = stats.get(pair.remoteCandidateId)?.candidateType;
-        const route = local === 'relay' || remote === 'relay' ? 'turn' : local === 'host' && remote === 'host' ? 'lan' : 'internet';
+        // a TURN allocation seen through another NAT shows as prflx; its relay protocol gives it away
+        const route = local === 'relay' || remote === 'relay' || mine?.relayProtocol || /^turns?:/.test(mine?.url ?? '') ? 'turn' : local === 'host' && remote === 'host' ? 'lan' : 'internet';
         return {route, rttMs: typeof pair.currentRoundTripTime === 'number' ? Math.round(pair.currentRoundTripTime * 1000) : undefined};
       } catch {
         return {};
@@ -226,7 +327,9 @@ export class DeviceLink {
       for (const part of fragment(JSON.stringify(frame))) this.dc.send(part);
       return;
     }
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    if (!this.encrypted) this.ws.send(JSON.stringify(frame));
+    else if (this.channel) this.ws.send(JSON.stringify({t: 'e2e', d: this.channel.seal(frame)}));
   }
 
   stream(endpoint: string, args: Record<string, unknown>, onItem: (value: unknown) => void, onEnd: (error?: RemoteError) => void): StreamHandle {
@@ -300,12 +403,13 @@ export class DeviceLink {
       } catch {
         return;
       }
-      this.receive(frame);
+      this.fromRelay(frame);
     };
     ws.onclose = event => {
       clearInterval(this.ping);
       if (this.ws !== ws) return;
       this.stopP2P(false);
+      this.endSecure();
       this.failAll(new RemoteError('link/offline', '连接已断开'));
       if (this.closed) return;
       if (event.code === 4401 || (!opened && event.code === 1006 && this.retry > 2 && navigator.onLine)) {
@@ -334,23 +438,127 @@ export class DeviceLink {
     this.timer = window.setTimeout(() => this.connect(), document.visibilityState === 'hidden' ? Math.max(delay, 10_000) : delay);
   }
 
+  // ---------- end-to-end encryption ----------
+
+  /** The relay speaks for itself only about who is there; everything else must come sealed. */
+  private fromRelay(frame: RelayToAppFrame): void {
+    switch (frame.t) {
+      case 'hello':
+      case 'device':
+      case 'pong':
+        return this.receive(frame);
+      case 'e2e.hs':
+        if (frame.n === 2) this.finishHandshake(frame.d);
+        return;
+      case 'e2e': {
+        if (!this.channel) return;
+        let inner: RelayToAppFrame;
+        try {
+          inner = this.channel.open(frame.d) as RelayToAppFrame;
+        } catch {
+          this.ws?.close(4000); // out of step or tampered with: start over
+          return;
+        }
+        if (inner.t === 'e2e.ready') return this.goOnline();
+        if (inner.t === 'e2e.denied') {
+          clearTimeout(this.handshakeTimer);
+          this.setStatus('not-trusted');
+          return;
+        }
+        if (inner.t === 'hello' || inner.t === 'device' || inner.t === 'pong') return;
+        return this.receive(inner);
+      }
+      case 'e2e.reset':
+        if (this.encrypted && this.status !== 'key-changed') this.startSecure();
+        return;
+      default:
+        if (!this.encrypted) this.receive(frame);
+    }
+  }
+
+  /** The computer is there: shake hands if its plugin can, and insist on it if it once did. */
+  private meetComputer(): void {
+    if (this.device?.host?.e2e) return this.startSecure();
+    this.endSecure();
+    if (pinned(this.deviceId)) {
+      this.encrypted = true; // an older plugin, or a server hiding encryption: let the user decide
+      this.setStatus('key-changed');
+      return;
+    }
+    this.goOnline();
+  }
+
+  private startSecure(): void {
+    const ws = this.ws;
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    this.stopP2P(false);
+    this.endSecure();
+    this.encrypted = true;
+    this.failAll(new RemoteError('link/transport', '正在重新连接'));
+    const handshake = new Handshake(true, myKeys(), prologue(this.deviceId));
+    this.handshake = handshake;
+    this.setStatus('connecting');
+    this.handshakeTimer = window.setTimeout(() => this.ws === ws && ws.close(4000), HANDSHAKE_MS);
+    ws.send(JSON.stringify({t: 'e2e.hs', n: 1, d: toBase64(handshake.write1())}));
+  }
+
+  private finishHandshake(message: string): void {
+    const handshake = this.handshake;
+    if (!handshake) return;
+    this.handshake = undefined;
+    try {
+      handshake.read2(fromBase64(message));
+    } catch {
+      this.ws?.close(4000);
+      return;
+    }
+    this.computerKey = handshake.remoteStatic;
+    const key = toBase64(handshake.remoteStatic);
+    const known = pinned(this.deviceId);
+    if (known && known !== key) {
+      clearTimeout(this.handshakeTimer);
+      this.setStatus('key-changed');
+      return;
+    }
+    pin(this.deviceId, key);
+    const last = handshake.write3(new TextEncoder().encode(JSON.stringify({name: phoneName()})));
+    this.channel = new SecureChannel(handshake, 'phone');
+    this.ws?.send(JSON.stringify({t: 'e2e.hs', n: 3, d: toBase64(last)}));
+  }
+
+  private endSecure(): void {
+    clearTimeout(this.handshakeTimer);
+    this.handshake = undefined;
+    this.channel = undefined;
+    this.computerKey = undefined;
+    this.encrypted = false;
+  }
+
+  private goOnline(): void {
+    clearTimeout(this.handshakeTimer);
+    this.setStatus('online');
+    this.startP2P();
+  }
+
   private receive(frame: RelayToAppFrame): void {
     switch (frame.t) {
       case 'hello':
         this.user = frame.user;
         this.device = frame.device;
-        this.setStatus(frame.device?.online ? 'online' : 'desktop-offline');
-        if (frame.device?.online) this.startP2P();
+        if (frame.device?.online) this.meetComputer();
+        else this.setStatus('desktop-offline');
         return;
       case 'device': {
-        const wasOnline = this.status === 'online';
+        const hadE2E = Boolean(this.device?.host?.e2e);
+        const wasThere = Boolean(this.device?.online);
         this.device = frame.device;
-        if (!frame.device?.online && wasOnline) {
+        if (!frame.device?.online) {
           this.stopP2P(false);
+          this.endSecure();
           this.failAll(new RemoteError('link/desktop-offline', '电脑已离线'));
-        }
-        this.setStatus(frame.device?.online ? 'online' : 'desktop-offline');
-        if (frame.device?.online && !wasOnline) this.startP2P();
+          this.setStatus('desktop-offline');
+        } else if (!wasThere || hadE2E !== Boolean(frame.device.host?.e2e)) this.meetComputer();
+        else this.notify(); // renamed
         return;
       }
       case 'p2p.answer':
@@ -417,7 +625,7 @@ export class DeviceLink {
         if (this.pc === pc && this.transport !== 'p2p') this.stopP2P(true);
       }, P2P_SETUP_MS);
       pc.onicecandidate = e => {
-        if (e.candidate && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({t: 'p2p.ice', candidate: e.candidate.toJSON()}));
+        if (e.candidate && this.pc === pc) this.sendFrame({t: 'p2p.ice', candidate: e.candidate.toJSON() as IceCandidateInit}, 'relay');
       };
       // 'failed' can take ~30 s to arrive after the network goes away; 'disconnected' shows within a
       // few seconds. Give it a moment to recover on its own, then fall back and reconnect.
@@ -435,7 +643,13 @@ export class DeviceLink {
         this.p2pFailures = 0;
         this.p2pTrying = false;
         this.p2pRetryAt = undefined;
+        this.viaTurn = false;
         this.setTransport('p2p');
+        void this.pathDetails().then(d => {
+          if (this.pc !== pc || d.route !== 'turn') return;
+          this.viaTurn = true;
+          this.notify();
+        });
       };
       // The computer's WebRTC stack never finishes a channel close, so 'closing' is as good as closed.
       dc.onclose = dc.onclosing = () => {
@@ -454,9 +668,7 @@ export class DeviceLink {
         .createOffer()
         .then(offer => pc.setLocalDescription(offer))
         .then(() => {
-          if (this.ws?.readyState === WebSocket.OPEN && pc.localDescription) {
-            this.ws.send(JSON.stringify({t: 'p2p.offer', sdp: pc.localDescription.sdp, iceServers: servers}));
-          }
+          if (this.pc === pc && pc.localDescription) this.sendFrame({t: 'p2p.offer', sdp: pc.localDescription.sdp, iceServers: servers.filter(v => !v.credential)}, 'relay');
         })
         .catch(() => this.stopP2P(true));
     });
@@ -475,7 +687,7 @@ export class DeviceLink {
       } catch {
         // already closed
       }
-      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({t: 'p2p.close'}));
+      this.sendFrame({t: 'p2p.close'}, 'relay');
     }
     const wasOpen = this.transport === 'p2p';
     if (this.transport === 'p2p') {

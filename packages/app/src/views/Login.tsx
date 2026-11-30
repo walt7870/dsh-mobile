@@ -2,6 +2,7 @@ import {useEffect, useState} from 'preact/hooks';
 import type {PublicUser} from '@dsh-mobile/protocol';
 import {api, type RelayConfig} from '../lib/api';
 import {Alert} from '../components/ui';
+import {IS_OFFICIAL, SITE_LABEL} from '../lib/site';
 
 export function FeishuIcon(props: {size?: number}) {
   const s = props.size ?? 20;
@@ -20,7 +21,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export function AuthCard(props: {config: RelayConfig | null; error?: string | null; initialMode?: 'login' | 'register'; onSignedIn: (user: PublicUser) => void}) {
   const allowRegister = props.config?.register !== false;
   const emailVerify = props.config?.emailVerify === true;
-  const [mode, setMode] = useState<'login' | 'register'>(allowRegister ? (props.initialMode ?? 'login') : 'login');
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(allowRegister ? (props.initialMode ?? 'login') : 'login');
   const [account, setAccount] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -52,7 +53,7 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
     setSending(true);
     setError(null);
     try {
-      const r = await api.emailCode(value);
+      const r = await (mode === 'reset' ? api.resetCode(value) : api.emailCode(value));
       setSentTo(value);
       setCooldownUntil(Date.now() + r.cooldownSeconds * 1000);
       setNow(Date.now());
@@ -68,7 +69,10 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
     if (busy) return;
     const errors: Record<string, string> = {};
     const name = account.trim();
-    if (mode === 'login') {
+    if (mode === 'reset') {
+      if (!EMAIL.test(email.trim())) errors.email = '请输入正确的邮箱地址';
+      if (!/^\d{6}$/.test(code.trim())) errors.code = sentTo ? '请输入邮件里的 6 位验证码' : '请先获取验证码';
+    } else if (mode === 'login') {
       if (!name) errors.account = '请输入用户名或邮箱';
     } else {
       if (!name) errors.account = '请输入用户名';
@@ -79,8 +83,8 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
       }
     }
     if (!password) errors.password = '请输入密码';
-    else if (mode === 'register' && password.length < 8) errors.password = '至少 8 位';
-    if (mode === 'register' && confirm !== password) errors.confirm = '两次输入的密码不一致';
+    else if (mode !== 'login' && password.length < 8) errors.password = '至少 8 位';
+    if (mode !== 'login' && confirm !== password) errors.confirm = '两次输入的密码不一致';
     setFieldErrors(errors);
     if (Object.values(errors).some(Boolean)) return;
     setBusy(true);
@@ -89,7 +93,9 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
       const result =
         mode === 'login'
           ? await api.login(name, password)
-          : await api.register({username: name, password, displayName: name, ...(emailVerify ? {email: email.trim(), code: code.trim()} : {})});
+          : mode === 'reset'
+            ? await api.reset(email.trim(), code.trim(), password)
+            : await api.register({username: name, password, displayName: name, ...(emailVerify ? {email: email.trim(), code: code.trim()} : {})});
       props.onSignedIn(result.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败');
@@ -97,7 +103,7 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
     }
   };
 
-  const switchMode = (next: 'login' | 'register') => {
+  const switchMode = (next: 'login' | 'register' | 'reset') => {
     setMode(next);
     setError(null);
     setFieldErrors({});
@@ -112,7 +118,9 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
 
   return (
     <div class="auth-card" id="signin">
-      {allowRegister ? (
+      {mode === 'reset' ? (
+        <h2 class="auth-title">重置密码</h2>
+      ) : allowRegister ? (
         <div class="tabs" role="tablist" aria-label="登录或注册">
           <button role="tab" aria-selected={mode === 'login'} onClick={() => switchMode('login')}>
             登录
@@ -128,7 +136,7 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
       {error ? <Alert tone="error">{error}</Alert> : null}
 
       <form onSubmit={submit} noValidate>
-        {mode === 'register' && emailVerify ? (
+        {mode === 'reset' || (mode === 'register' && emailVerify) ? (
           <>
             <div class="field">
               <label for="email">邮箱</label>
@@ -172,23 +180,25 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
             </div>
           </>
         ) : null}
+        {mode === 'reset' ? null : (
+          <div class="field">
+            <label for="account">{mode === 'login' ? '用户名或邮箱' : '用户名'}</label>
+            <input
+              id="account"
+              class="input"
+              autocomplete="username"
+              autocapitalize="off"
+              spellcheck={false}
+              value={account}
+              onInput={e => setAccount(e.currentTarget.value)}
+              aria-invalid={Boolean(fieldErrors.account)}
+              aria-describedby={fieldErrors.account ? 'account-err' : undefined}
+            />
+            {fieldError('account')}
+          </div>
+        )}
         <div class="field">
-          <label for="account">{mode === 'login' ? '用户名或邮箱' : '用户名'}</label>
-          <input
-            id="account"
-            class="input"
-            autocomplete="username"
-            autocapitalize="off"
-            spellcheck={false}
-            value={account}
-            onInput={e => setAccount(e.currentTarget.value)}
-            aria-invalid={Boolean(fieldErrors.account)}
-            aria-describedby={fieldErrors.account ? 'account-err' : undefined}
-          />
-          {fieldError('account')}
-        </div>
-        <div class="field">
-          <label for="password">密码</label>
+          <label for="password">{mode === 'reset' ? '新密码' : '密码'}</label>
           <input
             id="password"
             class="input"
@@ -198,9 +208,9 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
             onInput={e => setPassword(e.currentTarget.value)}
             aria-invalid={Boolean(fieldErrors.password)}
           />
-          {fieldError('password') ?? (mode === 'register' ? <span class="hint">至少 8 位</span> : null)}
+          {fieldError('password') ?? (mode !== 'login' ? <span class="hint">至少 8 位</span> : null)}
         </div>
-        {mode === 'register' ? (
+        {mode !== 'login' ? (
           <div class="field">
             <label for="confirm">确认密码</label>
             <input
@@ -216,11 +226,34 @@ export function AuthCard(props: {config: RelayConfig | null; error?: string | nu
           </div>
         ) : null}
         <button class="btn primary block" type="submit" disabled={busy}>
-          {busy ? (mode === 'login' ? '正在登录…' : '正在创建…') : mode === 'login' ? '登录' : '创建账号'}
+          {mode === 'reset' ? (busy ? '正在重置…' : '重置密码并登录') : busy ? (mode === 'login' ? '正在登录…' : '正在创建…') : mode === 'login' ? '登录' : '创建账号'}
         </button>
       </form>
 
-      {props.config?.feishu ? (
+      {mode === 'login' ? (
+        emailVerify ? (
+          <button type="button" class="link-btn" onClick={() => switchMode('reset')}>
+            忘记密码？
+          </button>
+        ) : (
+          <p class="hint">忘记密码请联系这个服务器的管理员重置。</p>
+        )
+      ) : mode === 'reset' ? (
+        <>
+          <p class="hint">重置后，其他设备上的登录会全部退出。注册时没有填邮箱的账号请联系管理员。</p>
+          <button type="button" class="link-btn" onClick={() => switchMode('login')}>
+            返回登录
+          </button>
+        </>
+      ) : null}
+
+      {mode !== 'reset' && typeof window !== 'undefined' && window.DSHApp?.changeServer ? (
+        <button type="button" class="link-btn" onClick={() => window.DSHApp?.changeServer?.()}>
+          {IS_OFFICIAL ? '使用自己的服务器' : `当前服务器：${SITE_LABEL}，点此更换`}
+        </button>
+      ) : null}
+
+      {mode !== 'reset' && props.config?.feishu ? (
         <>
           <div class="divider">或</div>
           <a class="btn block feishu-btn" href={api.feishuUrl('login')}>

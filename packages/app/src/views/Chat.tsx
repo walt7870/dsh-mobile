@@ -188,6 +188,10 @@ export function Chat(props: {deviceId: string; sessionId: string}) {
             <button class="btn small" onClick={() => desktop.link.reconnect()}>
               重连
             </button>
+          ) : desktop.status === 'key-changed' || desktop.status === 'not-trusted' ? (
+            <a class="btn small" href={`#/d/${encodeURIComponent(props.deviceId)}`}>
+              查看
+            </a>
           ) : null}
         </div>
       ) : null}

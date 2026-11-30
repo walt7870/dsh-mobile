@@ -85,8 +85,10 @@ Caddy 自动申请证书。手机打开 `https://dsh.example.com/dsh/`。
 **注册完自己的账号后请关闭注册**：在 `.env` 加 `ALLOW_REGISTER=false`，再运行 `docker compose up -d`（方式 D 加 `--profile https`）。
 
 手机端：
-- iPhone 用 Safari、Android 用 Chrome 打开，选「添加到主屏幕」。
-- 官方 Android 安装包只连官方服务，自部署用不了。需要安装包时改 `android/` 里的地址自行打包。
+- Android 可以装[官方 App](https://www.niuwancheng.cn/dsh/download/dsh-mobile.apk)（1.0.4 及以上），在登录页点「使用自己的服务器」填你的地址；也可以用 Chrome「添加到主屏幕」。
+- iPhone 用 Safari 打开，选「添加到主屏幕」。
+
+Windows 电脑在 PowerShell 运行 `irm https://你的地址/dsh/install.ps1 | iex`。
 
 ## 日常维护
 
@@ -97,9 +99,10 @@ Caddy 自动申请证书。手机打开 `https://dsh.example.com/dsh/`。
 | 看状态 / 日志 | `docker compose ps`、`docker compose logs -f relay` |
 | 升级 | `git pull && docker compose up -d --build` |
 | 备份（账号与设备，不含会话） | `docker compose stop relay && docker compose cp relay:/data ./backup && docker compose start relay` |
+| 重置某人的密码 | `docker compose exec relay node main.js reset-password <用户名>` |
 | 停止 | `docker compose down`（加 `-v` 会删除账号数据） |
 
-升级服务后，电脑上再运行一次安装命令并重启 DSH，插件就会一起更新，不用重新配对。
+升级服务后，在电脑的 DSH 里发送 `/mobile update` 再重启 DSH，插件就会一起更新，不用重新配对（手机上也会提示）。
 
 ## 可选配置（写在 `.env`）
 
@@ -108,7 +111,10 @@ Caddy 自动申请证书。手机打开 `https://dsh.example.com/dsh/`。
 | `ALLOW_REGISTER` | 是否开放注册，默认 `true` |
 | `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM` | 注册需要邮箱验证码；不设就不需要邮箱 |
 | `FEISHU_APP_ID`、`FEISHU_APP_SECRET` | 飞书登录，重定向 URL 填 `{PUBLIC_ORIGIN}/dsh/api/auth/feishu/callback` |
-| `ICE_SERVERS` | 逗号分隔的 STUN 地址，默认用内置列表。暂不支持带用户名密码的 TURN |
+| `ICE_SERVERS` | 逗号分隔的 STUN 地址，默认用内置列表 |
+| `TURN_URLS`、`TURN_SECRET` | 可选的 TURN，打洞失败时转发（仍加密），见下 |
+
+**TURN（可选）**：只适合有公网地址的 Linux 服务器。不配也能用，打洞失败时会走服务本身；配了可以减轻它的压力。在 `.env` 加 `TURN_SECRET=<随机长字符串>` 和 `TURN_URLS=turn:你的域名:3478`，放行 3478（TCP/UDP）和 49160–49200（UDP），启动时加 `--profile turn`
 
 语音模型（26 MB）首次使用时由电脑从 Hugging Face 下载。下载慢时可以把模型放到服务的 `/data/models/` 作镜像：先用 `node scripts/fetch-asr-model.mjs` 下载，它会打印模型目录，再用 `docker compose cp <目录> relay:/data/models/` 放进去（先 `docker compose exec relay mkdir -p /data/models`）。
 
@@ -123,4 +129,6 @@ Caddy 自动申请证书。手机打开 `https://dsh.example.com/dsh/`。
 | 「电脑不在线」 | DSH 没开，或没装好插件；在电脑上发 `/mobile status` 看原因 |
 | 一直「经服务器」 | 两端网络打不通，功能不受影响；见 [README](../README.md) 的架构说明 |
 | 想换回官方服务 | 电脑上先发 `/mobile forget`，再用官方页面的配对码配对 |
-| 忘记密码 | 目前没有找回功能；服务管理员只能备份后重建数据 |
+| 忘记密码 | 配了邮件：登录页「忘记密码？」；没配：管理员用上面的重置命令 |
+| 「安全码变了」 | 电脑重装过插件属正常，先核对 `/mobile status` 的安全码；没动过就不要继续 |
+| 「还不信任这部手机」 | 电脑开了 `/mobile lock`，在电脑上发页面给出的 `/mobile allow …` |

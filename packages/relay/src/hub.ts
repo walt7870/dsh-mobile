@@ -77,6 +77,9 @@ export class Hub {
     if (previous) {
       this.devices.delete(row.id);
       previous.ws.close(CLOSE.replaced, 'replaced by a newer connection');
+      // the newer connection knows nothing of what phones had open on the old one
+      const gone = this.deviceInfo(row);
+      for (const app of this.apps.values()) if (app.deviceId === row.id) this.sendApp(app, {t: 'device', device: gone});
     }
     const link: DeviceLink = {ws, row, host: row.host_json ? (JSON.parse(row.host_json) as DeviceHostInfo) : null};
     this.devices.set(row.id, link);
@@ -96,8 +99,11 @@ export class Hub {
         return;
       }
       if (frame.t === 'device.info') {
+        const changed = JSON.stringify(link.host) !== JSON.stringify(frame.info);
         link.host = frame.info;
         this.store.touchDevice(row.id, Date.now(), JSON.stringify(frame.info));
+        // phones that connected first saw the previous plugin's details
+        if (changed) for (const app of this.apps.values()) if (app.deviceId === row.id) this.sendApp(app, {t: 'device', device: this.deviceInfo(row)});
         return;
       }
       const app = this.apps.get(frame.c);

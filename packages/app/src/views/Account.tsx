@@ -6,6 +6,7 @@ import {back} from '../lib/router';
 import {Alert, Sheet, TopBar, relativeTime} from '../components/ui';
 import {FeishuIcon} from './Login';
 import {APK_URL, shellVersion} from '../components/Guide';
+import {SITE_LABEL} from '../lib/site';
 import {p2pPreferred, setP2PPreferred} from '../lib/link';
 import {useDevices} from './Devices';
 
@@ -179,6 +180,19 @@ export function Account(props: {user: PublicUser; config: RelayConfig | null; no
                   </a>
                 )}
               </div>
+              {window.DSHApp?.changeServer ? (
+                <div class="row" style={{cursor: 'default'}}>
+                  <div class="row-main">
+                    服务器
+                    <div class="row-sub">
+                      <span>{SITE_LABEL}</span>
+                    </div>
+                  </div>
+                  <button class="btn small" onClick={() => window.DSHApp?.changeServer?.()}>
+                    更换
+                  </button>
+                </div>
+              ) : null}
             </div>
           </>
         ) : null}

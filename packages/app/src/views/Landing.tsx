@@ -14,7 +14,7 @@ import type {PublicUser} from '@dsh-mobile/protocol';
 import type {RelayConfig} from '../lib/api';
 import {AuthCard} from './Login';
 import {Sheet} from '../components/ui';
-import {INSTALL_COMMAND, SITE_URL, copyText, pairCommand} from '../lib/site';
+import {INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, OFFICIAL_APK, SITE_URL, copyText, pairCommand} from '../lib/site';
 import {APK_URL, inInstalledApp, useDownloads} from '../components/Guide';
 
 const BASE = import.meta.env.BASE_URL;
@@ -165,7 +165,7 @@ export function Landing(props: {config: RelayConfig | null; error?: string | nul
               </div>
               <div class="point">
                 <h3>服务器不存会话</h3>
-                <p>服务器负责账号、配对和交换直连信息；经服务器时只做转发，两段传输都加密，不保存会话内容。电脑离线后重新打开 DSH 会自动重连。</p>
+                <p>服务器负责账号、配对和交换直连信息；经服务器时内容端到端加密，服务器看不到也不保存。电脑离线后重新打开 DSH 会自动重连。</p>
               </div>
             </div>
           </div>
@@ -305,8 +305,8 @@ const FAQ: [string, string][] = [
   ['收不到邮箱验证码？', '先看垃圾邮件或广告邮件文件夹，发件人名称是「DSH 随行」。60 秒后可以重新发送，验证码 10 分钟内有效。'],
   ['手机上能做什么，不能做什么？', '可以查看所有工作区和会话、发送消息、新建会话、停止运行中的轮次、批准或拒绝操作、回答 DSH 的提问。上传附件、切换模型、修改 DSH 设置请在电脑上操作。'],
   ['电脑关机或合上盖子会怎样？', '手机显示「电脑不在线」和上次在线时间。DSH 再次打开后插件自动重连。离线期间手机上看不到会话内容，因为数据只在你的电脑上。'],
-  ['会话内容会存到服务器上吗？', '不会。中转服务只保存账号、设备名称和凭据哈希，会话内容仅在传输时经过，不落盘。'],
-  ['如何卸载插件？', '在 DSH 里运行 /mobile forget 解除配对，再从 ~/.dsh/profiles/desktop/package.json 删除 dsh-mobile-bridge（安装时留有备份），重启 DSH。'],
+  ['会话内容会存到服务器上吗？', '不会。中转服务只保存账号、设备名称和凭据哈希；会话内容端到端加密后才经它转发，它看不到内容。'],
+  ['如何卸载插件？', '在 DSH 里运行 /mobile forget 解除配对，再从 ~/.dsh/profiles/desktop/package.json 删除 dsh-suixing（安装时留有备份），重启 DSH。'],
 ];
 
 function SectionHead(props: {eyebrow: string; title: string; lede?: string}) {
@@ -348,7 +348,7 @@ function DownloadSection() {
               <PlatformIcon kind="desktop" />
               <div>
                 <h3>电脑插件</h3>
-                <p class="dl-meta">DSH 桌面版 0.2.x · macOS / Linux</p>
+                <p class="dl-meta">DSH 桌面版 0.2.x · macOS / Linux / Windows</p>
               </div>
               <span class="badge">当前设备</span>
             </header>
@@ -357,9 +357,14 @@ function DownloadSection() {
               <code>{INSTALL_COMMAND}</code>
               <CopyButton text={INSTALL_COMMAND} label="复制安装命令" />
             </div>
-            <p class="dl-note">在终端运行，装好后重启 DSH。</p>
+            <p class="dl-note">macOS / Linux 在终端运行，装好后重启 DSH。</p>
+            <div class="code-copy">
+              <code>{INSTALL_COMMAND_WINDOWS}</code>
+              <CopyButton text={INSTALL_COMMAND_WINDOWS} label="复制 Windows 安装命令" />
+            </div>
+            <p class="dl-note">Windows 在 PowerShell 运行。</p>
             <footer>
-              <a class="btn" href={`${BASE}download/dsh-mobile-bridge.tgz`} download>
+              <a class="btn" href={`${BASE}download/dsh-suixing.tgz`} download>
                 <Download size={16} />
                 下载插件包
               </a>
@@ -385,6 +390,9 @@ function DownloadSection() {
               <ol class="dl-steps">
                 <li>用 Chrome 打开本页</li>
                 <li>点右上角菜单，选「添加到主屏幕」</li>
+                <li>
+                  或安装<a href={OFFICIAL_APK}>官方 App</a>，在登录页填本站地址
+                </li>
               </ol>
             ) : (
               <>
@@ -611,7 +619,7 @@ function Diagram() {
         <text x="440" y="112" class="dg-s">打不通时转发</text>
         <rect x="670" y="90" width="200" height="96" rx="8" class="dg-box" />
         <text x="770" y="132" class="dg-h">电脑上的 DSH</text>
-        <text x="770" y="158" class="dg-s">dsh-mobile-bridge 插件</text>
+        <text x="770" y="158" class="dg-s">dsh-suixing 插件</text>
         <line x1="214" y1="113" x2="336" y2="113" class="dg-line" marker-start="url(#ar)" marker-end="url(#ar)" />
         <text x="275" y="102" class="dg-l">HTTPS · WSS</text>
         <line x1="544" y1="113" x2="666" y2="113" class="dg-line" marker-start="url(#ar)" marker-end="url(#ar)" />
@@ -631,7 +639,7 @@ function Diagram() {
         <li class="flow-link">电脑主动连出（不开放端口）</li>
         <li>
           <b>电脑上的 DSH</b>
-          <span>dsh-mobile-bridge 插件</span>
+          <span>dsh-suixing 插件</span>
         </li>
         <li class="flow-note">能互相连通时，手机与电脑点对点直连，会话数据不经过服务器。</li>
       </ol>

@@ -1,5 +1,5 @@
 /**
- * dsh-mobile-bridge — lets the DSH 随行 phone app read and drive this desktop DSH.
+ * dsh-suixing — lets the DSH 随行 phone app read and drive this desktop DSH.
  *
  * `/mobile pair <配对码>` links this computer to the account that showed the code on the phone.
  * From then on the plugin keeps one outbound WebSocket to the relay whenever DSH runs
@@ -9,11 +9,15 @@ import {hostname, platform} from 'node:os';
 import type {CommandRuntime, DshContext} from './dsh.js';
 import {DEFAULT_RELAY_URL, clearStore, loadStore, saveStore, type BridgeStore} from './store.js';
 import {BRIDGE_VERSION, Tunnel, type TunnelState} from './tunnel.js';
+import {Identity, codeOf, type KnownPhone} from './identity.js';
+import {updatePlugin} from './update.js';
+import {safetyCode} from '@dsh-mobile/protocol/e2e';
 
-export const name = 'dsh-mobile-bridge';
+export const name = 'dsh-suixing';
 export const inject = ['commands'];
 
 const COMMAND = 'mobile';
+const USAGE = '用法：/mobile pair <配对码> | status | on | off | forget | update\n只允许信任的手机：/mobile lock | unlock | phones | allow <手机码> | remove <手机码>';
 
 export function apply(ctx: DshContext): void {
   const run = () => {
@@ -22,8 +26,8 @@ export function apply(ctx: DshContext): void {
     const commands = ctx.get('commands') as CommandRuntime;
     const unregister = commands.register({
       name: COMMAND,
-      description: 'DSH 随行：让手机查看和操作这台电脑上的 DSH（pair <配对码> | status | on | off | forget）',
-      input: {hint: 'pair <配对码> | status | on | off | forget'},
+      description: 'DSH 随行：让手机查看和操作这台电脑上的 DSH（pair <配对码> | status | on | off | forget | update | lock | phones）',
+      input: {hint: 'pair <配对码> | status | on | off | forget | update | lock | phones'},
       handler: async invocation => {
         try {
           return {kind: 'success', text: await bridge.command(invocation.rawInput.trim())};
@@ -43,6 +47,11 @@ export function apply(ctx: DshContext): void {
 
 class Bridge {
   private tunnel: Tunnel | undefined;
+  private ident: Identity | undefined;
+
+  private identity(): Identity {
+    return (this.ident ??= new Identity());
+  }
 
   constructor(private readonly ctx: DshContext) {}
 
@@ -83,8 +92,41 @@ class Bridge {
       }
       case 'status':
         return this.status();
+      case 'update':
+        return updatePlugin(loadStore()?.relayUrl ?? DEFAULT_RELAY_URL, BRIDGE_VERSION);
+      case 'lock': {
+        const phones = this.identity().lock();
+        await this.tunnel?.recheckPhones();
+        return `已锁定：只有下面的手机能使用这台电脑，其他手机即使登录了同一账号也会被拒绝。\n${listPhones(phones)}\n请核对手机码：手机上点「直连 / 经服务器」标记可以看到自己的手机码。不认识的用 /mobile remove <手机码> 移除。`;
+      }
+      case 'unlock':
+        this.identity().unlock();
+        await this.tunnel?.recheckPhones();
+        return '已解除锁定：登录同一账号的手机都能使用这台电脑。';
+      case 'phones': {
+        const id = this.identity();
+        const waiting = id.waiting;
+        return [
+          id.locked ? '已锁定，只接受下面的手机：' : '未锁定（/mobile lock 后只接受信任的手机）。已信任：',
+          listPhones(id.phones),
+          ...(waiting.length ? ['被拒绝、等待允许：', ...waiting.map(w => `  ${w.code}  ${w.name}（/mobile allow ${w.code}）`)] : []),
+        ].join('\n');
+      }
+      case 'allow': {
+        if (!rest[0]) return '用法：/mobile allow <手机码>（被拒绝的手机上会显示）';
+        const phone = this.identity().allow(rest[0]);
+        if (!phone) return '没有找到这个手机码。请先在那台手机上打开这台电脑，再运行 /mobile phones 查看。';
+        await this.tunnel?.recheckPhones();
+        return `已信任「${phone.name}」。`;
+      }
+      case 'remove': {
+        const phone = rest[0] ? this.identity().remove(rest[0]) : undefined;
+        if (!phone) return '没有找到这个手机码，/mobile phones 查看列表。';
+        await this.tunnel?.recheckPhones();
+        return `已移除「${phone.name}」。${this.identity().locked ? '' : '当前未锁定，它仍可连接；/mobile lock 后会被拒绝。'}`;
+      }
       default:
-        return '用法：/mobile pair <配对码> | status | on | off | forget';
+        return USAGE;
     }
   }
 
@@ -93,7 +135,8 @@ class Bridge {
     if (!store) return '未配对。在手机上打开 DSH 随行 →「添加电脑」，拿到配对码后运行 /mobile pair <配对码>。';
     const state = this.tunnel?.current ?? ({kind: 'stopped'} as TunnelState);
     const voice = this.tunnel?.asr.modelReady() ? '语音识别模型已就绪' : '语音识别模型将在手机首次使用语音时下载（约 26 MB）';
-    const head = `设备「${store.deviceName}」· ${store.relayUrl}\n${voice}`;
+    const id = this.identity();
+    const head = `设备「${store.deviceName}」· ${store.relayUrl} · 插件 ${BRIDGE_VERSION}\n安全码 ${safetyCode(id.keys.public)}（应与手机「连接方式」里显示的一致）\n${id.locked ? `已锁定，只接受 ${id.phones.length} 台信任的手机` : '未锁定，登录同一账号的手机都可使用'}\n${voice}`;
     switch (state.kind) {
       case 'online':
         return `${head}\n在线，${state.clients} 个手机连接中。`;
@@ -133,6 +176,7 @@ class Bridge {
     this.tunnel = new Tunnel(this.ctx, {
       relayUrl: store.relayUrl,
       token: store.token,
+      identity: this.identity(),
       allowNamespaces: store.allowNamespaces,
       log: message => console.info(message),
       onState: state => {
@@ -141,6 +185,10 @@ class Bridge {
     });
     this.tunnel.start();
   }
+}
+
+function listPhones(phones: readonly KnownPhone[]): string {
+  return phones.length ? phones.map(p => `  ${codeOf(p.key)}  ${p.name}`).join('\n') : '  （没有）';
 }
 
 function normalizeRelay(url: string): string {

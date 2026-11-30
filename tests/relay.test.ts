@@ -4,7 +4,7 @@ import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import WebSocket from 'ws';
-import {createRelay, type Relay} from '../packages/relay/src/server';
+import {createRelay, turnServer, type Relay} from '../packages/relay/src/server';
 
 let relay: Relay;
 const mails: {to: string; code: string}[] = [];
@@ -163,6 +163,47 @@ describe('relay', () => {
     expect(del.status).toBe(200);
     expect(await closed).toBe(4403);
     await expect(open(`${ws}/api/device`, {authorization: `Bearer ${claim.token}`})).rejects.toThrow('401');
+  });
+});
+
+describe('password reset', () => {
+  const post = (path: string, body: unknown, cookie?: string) => fetch(`${base}/api${path}`, {method: 'POST', headers: H(cookie), body: JSON.stringify(body)});
+
+  it('needs a code mailed for resetting, ends other logins, and works once', async () => {
+    const cookie = await register('frank');
+    expect((await post('/auth/reset-code', {email: 'nobody@example.com'})).status).toBe(404);
+    // the registration code was sent within the last minute
+    relay.store.db.exec("UPDATE email_codes SET sent_at = 0 WHERE email = 'frank@example.com'");
+    expect((await post('/auth/reset-code', {email: 'frank@example.com'})).status).toBe(200);
+    const {code} = mails.findLast(m => m.to === 'frank@example.com')!;
+    expect((await post('/auth/reset', {email: 'frank@example.com', code, password: 'short'})).status).toBe(400);
+    const wrong = code === '123456' ? '654321' : '123456';
+    expect((await post('/auth/reset', {email: 'frank@example.com', code: wrong, password: 'new-password-1'})).status).toBe(400);
+    const ok = await post('/auth/reset', {email: 'frank@example.com', code, password: 'new-password-1'});
+    expect(ok.status).toBe(200);
+    const fresh = ok.headers.get('set-cookie')!.split(';')[0]!;
+    const me = async (c: string) => (await (await fetch(`${base}/api/me`, {headers: {cookie: c}})).json()).user;
+    expect(await me(cookie)).toBeNull();
+    expect((await me(fresh)).username).toBe('frank');
+    expect((await post('/auth/reset', {email: 'frank@example.com', code, password: 'new-password-2'})).status).toBe(400);
+    expect((await post('/auth/login', {username: 'frank', password: 'new-password-1'})).status).toBe(200);
+    expect((await post('/auth/login', {username: 'frank', password: 'password123'})).status).toBe(401);
+  });
+
+  it('a registration code cannot reset a password', async () => {
+    await register('grace');
+    const code = await emailCode('heidi@example.com');
+    relay.store.db.exec("UPDATE users SET email = 'heidi@example.com' WHERE username = 'grace'");
+    expect((await post('/auth/reset', {email: 'heidi@example.com', code, password: 'new-password-1'})).status).toBe(400);
+  });
+});
+
+describe('ICE servers', () => {
+  it('are for signed-in phones; TURN credentials expire', async () => {
+    expect((await fetch(`${base}/api/ice`)).status).toBe(401);
+    const turn = turnServer({urls: ['turn:t.example:3478'], secret: 's'}, 'u_1', 1_000_000_000);
+    expect(turn.username).toBe(`${1_000_000 + 12 * 3600}:u_1`);
+    expect(turn.credential).toMatch(/^[A-Za-z0-9+/]{27}=$/);
   });
 });
 

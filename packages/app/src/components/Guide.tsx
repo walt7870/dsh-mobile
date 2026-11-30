@@ -5,7 +5,7 @@
 import {useEffect, useState} from 'preact/hooks';
 import {Check, Copy, Download, FileText, MonitorSmartphone, Share, SquarePlus} from 'lucide-preact';
 
-import {INSTALL_COMMAND, SITE_LABEL, SITE_URL, copyText, pairCommand} from '../lib/site';
+import {INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, OFFICIAL_APK, SITE_LABEL, SITE_URL, copyText, pairCommand} from '../lib/site';
 
 const BASE = import.meta.env.BASE_URL; // '/dsh/'
 
@@ -88,6 +88,8 @@ declare global {
       version(): string;
       versionCode(): number;
       checkUpdate(): void;
+      /** 1.0.4+: ask for another server address and open it. */
+      changeServer?(): void;
       /** 1.0.3+: read aloud with the phone's own speech engine. */
       canSpeak?(): boolean;
       speak?(text: string): void;
@@ -166,13 +168,17 @@ function AndroidCard(props: {primary: boolean; apk?: Manifest['apk']; none?: boo
     return (
       <div class={`get-card ${props.primary ? 'primary' : ''}`}>
         <h4>Android 手机</h4>
-        <p>这个服务器没有提供安装包，用 Chrome 打开即可使用。</p>
+        <p>用 Chrome 打开本站即可使用，或安装官方 App 再填本站地址。</p>
         <ol class="steps">
           <li>
             用 <b>Chrome</b> 打开 {SITE_LABEL}
           </li>
           <li>点右上角菜单，选「添加到主屏幕」</li>
         </ol>
+        <a class="link" href={OFFICIAL_APK}>
+          下载官方 Android App
+        </a>
+        <p class="muted">安装后在登录页点「使用自己的服务器」，填 {SITE_LABEL}（需 1.0.4 及以上）。</p>
       </div>
     );
   }
@@ -284,14 +290,16 @@ export function DesktopInstall() {
             <CopyLine text={SITE_URL} label="复制本页链接" />
           </span>
         ) : null}
-        插件 <code>dsh-mobile-bridge</code> 装在电脑上的 DSH 桌面版（0.2.x）里，负责把会话连到手机。macOS 和 Linux 在终端运行：
+        插件 <code>dsh-suixing</code> 装在电脑上的 DSH 桌面版（0.2.x）里，负责把会话连到手机。macOS 和 Linux 在终端运行：
       </p>
       <CopyLine text={INSTALL_COMMAND} label="复制安装命令" />
+      <p>Windows 在 PowerShell 运行：</p>
+      <CopyLine text={INSTALL_COMMAND_WINDOWS} label="复制 Windows 安装命令" />
       <p class="muted">
-        脚本会把插件放到 <code>~/.dsh/plugins/dsh-mobile-bridge</code>，加入 DSH 的 desktop 配置（原文件先备份），装好后重启 DSH。
+        脚本会把插件放到 <code>~/.dsh/plugins/dsh-suixing</code>，加入 DSH 的 desktop 配置（原文件先备份），装好后重启 DSH。
       </p>
       <div class="link-row">
-        <a class="btn small" href={`${BASE}download/dsh-mobile-bridge.tgz`} download>
+        <a class="btn small" href={`${BASE}download/dsh-suixing.tgz`} download>
           <Download size={16} />
           下载插件包（.tgz）
         </a>
@@ -301,12 +309,12 @@ export function DesktopInstall() {
         </a>
       </div>
       <details class="faq">
-        <summary>手动安装（Windows 或不想运行脚本）</summary>
+        <summary>手动安装（不想运行脚本）</summary>
         <ol class="steps">
           <li>下载插件包并解压，得到 <code>package</code> 文件夹，放到固定位置。</li>
           <li>
             编辑 <code>~/.dsh/profiles/desktop/package.json</code>：在 <code>dependencies</code> 里加{' '}
-            <code>"dsh-mobile-bridge": "link:&lt;解压路径&gt;"</code>，在 <code>dsh.profile.bundles</code> 里加 <code>"dsh-mobile-bridge"</code>。
+            <code>"dsh-suixing": "link:&lt;解压路径&gt;"</code>，在 <code>dsh.profile.bundles</code> 里加 <code>"dsh-suixing"</code>。
           </li>
           <li>重启 DSH 桌面版。</li>
         </ol>
@@ -330,7 +338,7 @@ export function Pairing() {
         <li>手机上自动出现这台电脑。只要电脑上的 DSH 开着，就能随时查看和继续会话。</li>
       </ol>
       <p class="muted">
-        配对码 10 分钟内有效，只能用一次。电脑上 <code>/mobile status</code> 查看连接，<code>/mobile off</code> 暂停，<code>/mobile forget</code> 解除配对。
+        配对码 10 分钟内有效，只能用一次。电脑上 <code>/mobile status</code> 查看连接，<code>/mobile off</code> 暂停，<code>/mobile forget</code> 解除配对，<code>/mobile update</code> 更新插件，<code>/mobile lock</code> 只允许信任的手机。
       </p>
     </div>
   );
@@ -347,7 +355,7 @@ export function Faq() {
       <details class="faq">
         <summary>语音输入怎么用？声音会上传到哪里？</summary>
         <p>
-          在会话输入框点麦克风，说出要做的事，文字会边说边出现，点「发送」或「转为文字」修改后再发；勾选「停顿后自动发送」后，说完停一秒就会发出。声音直接传到你自己的电脑上识别（首次使用时电脑会下载约 26 MB 的语音模型），不经过第三方语音服务，服务器只转发、不保存。Android App 需 1.0.3 及以上。
+          在会话输入框点麦克风，说出要做的事，文字会边说边出现，点「发送」或「转为文字」修改后再发；勾选「停顿后自动发送」后，说完停一秒就会发出。声音直接传到你自己的电脑上识别（首次使用时电脑会下载约 26 MB 的语音模型），不经过第三方语音服务；经服务器转发时也是端到端加密的。Android App 需 1.0.3 及以上。
         </p>
       </details>
       <details class="faq">
@@ -356,18 +364,24 @@ export function Faq() {
       </details>
       <details class="faq">
         <summary>会话内容会存到服务器上吗？</summary>
-        <p>不会。服务器只保存账号、电脑名称和凭据的哈希值，会话内容只在传输时经过。</p>
+        <p>不会。服务器只保存账号、电脑名称和凭据的哈希值。会话内容经服务器转发时端到端加密（插件 0.4.0 及以上），服务器看不到内容。</p>
       </details>
       <details class="faq">
         <summary>标题下的「直连」和「经服务器」是什么意思？</summary>
         <p>
-          「直连」：手机和电脑之间直接传输，会话和语音不经过服务器，通常也更快。「经服务器」：两端的网络打不通（常见于手机流量和公司网络之间），或你在账号页关闭了直连，这时数据经服务器转发（两段传输都加密，服务器不保存），功能完全一样。点这个标记可以看到线路（同一局域网或公网）、延迟和原因；直连失败后会自动再试，也可以点「立即重试直连」。
+          「直连」：手机和电脑之间直接传输，会话和语音不经过服务器，通常也更快。「经服务器」：两端的网络打不通（常见于手机流量和公司网络之间），或你在账号页关闭了直连，这时数据端到端加密后经服务器转发，功能完全一样。点这个标记可以看到线路（同一局域网或公网）、延迟和原因；直连失败后会自动再试，也可以点「立即重试直连」。
+        </p>
+      </details>
+      <details class="faq">
+        <summary>什么是安全码？什么是「只允许信任的手机」？</summary>
+        <p>
+          手机会记住每台电脑的密钥，点标题下的连接标记可以看到安全码，与电脑上 <code>/mobile status</code> 显示的一致，就说明中间没有人冒充电脑。想更严格，可以在电脑上运行 <code>/mobile lock</code>：之后只有信任的手机能连，其他手机即使登录了同一账号也会被拒绝，用 <code>/mobile allow 手机码</code> 放行。
         </p>
       </details>
       <details class="faq">
         <summary>如何卸载插件？</summary>
         <p>
-          在 DSH 里运行 <code>/mobile forget</code>，再从 <code>~/.dsh/profiles/desktop/package.json</code> 删除 <code>dsh-mobile-bridge</code>（安装时留有备份），重启 DSH。
+          在 DSH 里运行 <code>/mobile forget</code>，再从 <code>~/.dsh/profiles/desktop/package.json</code> 删除 <code>dsh-suixing</code>（安装时留有备份），重启 DSH。
         </p>
       </details>
     </div>

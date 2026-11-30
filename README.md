@@ -31,7 +31,7 @@
 | 适合 | 马上开始用 | 只在家里或办公室用 | 外出也用，不要公网服务器 | 多人使用、自己的域名 |
 | 准备 | 无 | 装有 Docker 的电脑 | Docker + Tailscale | 服务器 + 域名 |
 | 语音输入 | 可用 | 不可用（浏览器要求 HTTPS） | 可用 | 可用 |
-| Android 安装包 | 有 | 无，添加到主屏幕 | 无，添加到主屏幕 | 无，添加到主屏幕 |
+| Android App | 直接用 | 在 App 里填你的地址 | 在 App 里填你的地址 | 在 App 里填你的地址 |
 | 怎么做 | [使用](#使用) | [步骤](docs/self-hosting.md#b-只在局域网用) | [步骤](docs/self-hosting.md#c-tailscale) | [步骤](docs/self-hosting.md#d-自己的服务器) |
 
 都会自动优先点对点直连。**完全不要服务器的 P2P 做不到**（手机要先从某处打开网页并和电脑交换连接信息），但这个「某处」可以是你自己的电脑，也就是局域网和 Tailscale 两种方式。
@@ -56,7 +56,7 @@
 
 ### 数据怎么保持一致
 
-手机上没有会话副本。插件以「另一个桌面窗口」的身份调用 DSH 进程内的接口，手机读写的就是电脑上正在用的那一份，所以不存在合并和冲突；中转服务只存账号与设备，不存会话内容。
+手机上没有会话副本。插件以「另一个桌面窗口」的身份调用 DSH 进程内的接口，手机读写的就是电脑上正在用的那一份，所以不存在合并和冲突；中转服务只存账号与设备，不存会话内容，转发的内容端到端加密。
 
 ```mermaid
 sequenceDiagram
@@ -95,7 +95,7 @@ sequenceDiagram
 | 目录 | 内容 |
 | --- | --- |
 | `packages/protocol` | `dsh-mobile.v1` 帧定义、手机端可调用的 DSH 命名空间白名单、会话内容瘦身、WebRTC 信令与分片 |
-| `packages/bridge` | DSH 插件 `dsh-mobile-bridge`：`/mobile pair <配对码> \| status \| on \| off \| forget`；中转连接与 WebRTC 直连（[werift](https://github.com/shinyoshiaki/werift-webrtc)，纯 TypeScript，打包成单文件）；语音识别（`asr.ts` + `asr-worker.ts`，sherpa-onnx WebAssembly） |
+| `packages/bridge` | DSH 插件 `dsh-suixing`（0.4 前叫 `dsh-mobile-bridge`）：`/mobile pair <配对码> \| status \| on \| off \| forget \| update \| lock \| phones …`；中转连接与 WebRTC 直连（[werift](https://github.com/shinyoshiaki/werift-webrtc)，纯 TypeScript，打包成单文件）；语音识别（`asr.ts` + `asr-worker.ts`，sherpa-onnx WebAssembly） |
 | `packages/relay` | 中转服务（Node 24 单文件，`node:sqlite`，无原生依赖）：账号、邮箱验证、飞书 OAuth、配对、WebSocket 转发、静态页面 |
 | `packages/app` | Vite + Preact 网页应用（PWA），同时是首页（构建时预渲染） |
 | `android/` | Android 外壳 App，`build.sh` 不依赖 Gradle（javac → d8 → aapt2 → apksigner） |
@@ -115,10 +115,10 @@ sequenceDiagram
    ```bash
    curl -fsSL https://www.niuwancheng.cn/dsh/install.sh | bash
    ```
-   脚本把插件放到 `~/.dsh/plugins/dsh-mobile-bridge`，加入 DSH 的 desktop 配置（先备份），然后重启 DSH。Windows 请下载插件包按页面说明手动配置。
+   脚本把插件放到 `~/.dsh/plugins/dsh-suixing`，加入 DSH 的 desktop 配置（先备份），然后重启 DSH。Windows 在 PowerShell 运行 `irm https://www.niuwancheng.cn/dsh/install.ps1 | iex`。装过 0.3 的再运行一次即可升级，不用重新配对；0.4 起用 `/mobile update` 更新。
 3. 在 App 里点「添加电脑」拿到配对码，在任意 DSH 会话里发送 `/mobile pair 配对码`。
 
-> 插件只通过上面的脚本或插件包安装。npm 上的 `dsh-mobile-bridge` 是另一个同名项目，与本项目无关，不要用 `npm` / `pnpm add` 安装。
+> 插件没有发布到 npm，只通过上面的脚本或插件包安装。npm 上的 `dsh-mobile-bridge` 是另一个项目，与本项目无关。
 
 ## 开发
 
@@ -131,7 +131,7 @@ SKIP_APK=1 node scripts/build-static.mjs   # 不重新打 APK
 DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node packages/relay/dist/main.js
 ```
 
-- **本机调试插件**：在 `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 加 `"dsh-mobile-bridge": "link:<本仓库>/packages/bridge"`，并加进 `dsh.profile.bundles`；`pnpm --filter dsh-mobile-bridge build` 后重启 DSH；`/mobile pair <配对码> http://127.0.0.1:18930/dsh/` 连本地中转。
+- **本机调试插件**：在 `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 加 `"dsh-suixing": "link:<本仓库>/packages/bridge"`，并加进 `dsh.profile.bundles`；`pnpm --filter dsh-suixing build` 后重启 DSH；`/mobile pair <配对码> http://127.0.0.1:18930/dsh/` 连本地中转。
 - **不连真实 DSH 的测试替身**：`scripts/fake-device.mjs`（固定会话，界面评审用）；`scripts/p2p-harness.ts`（运行真实插件连接模块 + 假 DSH 接口，验证浏览器 ⇄ 插件的 WebRTC 直连和语音）；`scripts/voice-e2e.mjs`（本地中转 + 上面的替身 + Chrome 用 WAV 文件模拟麦克风，验证模型从镜像下载、边说边出字、发送、停顿自动发送）；`scripts/asr-harness.ts`（只测插件的识别模块，可用 DSH 自带的 Electron 以 `ELECTRON_RUN_AS_NODE=1` 运行）。
 - **其他脚本**：`probe.mjs` / `probe-live.mjs` 经中转直接调 DSH 接口；`shot-*.mjs` 截图；`perf.mjs` 测首页加载；`e2e-ask.mjs` 手机界面发消息并回答提问；`dsh-command.mjs` 通过调试端口在 DSH 窗口输入命令（DSH 需以 `--remote-debugging-port=9333` 启动）；`icons.mjs` 生成图标位图。需要账号的脚本从环境变量 `U` / `P` 读取测试账号。
 
@@ -149,13 +149,14 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
    | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证码；不设 `SMTP_HOST` 则关闭邮箱验证 |
    | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 飞书自建应用；重定向 URL 填 `{PUBLIC_ORIGIN}{BASE_PATH}/api/auth/feishu/callback` |
    | `ICE_SERVERS` | 逗号分隔的 `stun:` / `turn:` 地址；不设时用内置列表（国内可用的小米、哔哩哔哩、芒果 TV，以及 Cloudflare、Google） |
+   | `TURN_URLS`、`TURN_SECRET` | 可选 TURN（coturn `use-auth-secret`）：只给已登录的手机发 12 小时有效的临时凭据 |
    | `ALLOW_REGISTER`、`TRUST_PROXY` | 是否开放注册；是否信任反向代理的客户端 IP |
 
 2. 在站点的 server 块里 include [deploy/openresty-location.conf](deploy/openresty-location.conf)（含 WebSocket 升级头），检查并重载 nginx。
 3. 语音模型镜像（一次）：`DEPLOY_SSH=root@your-server deploy/deploy.sh models`，把模型放到服务器的 `/var/lib/dsh-mobile/models/`，由中转服务在 `/dsh/download/models/` 提供。不放镜像时插件会直接从 Hugging Face 下载（国内较慢）。
 4. 部署：`DEPLOY_SSH=root@your-server deploy/deploy.sh`（构建 → 上传到 `/opt/dsh-mobile/releases/<时间>` → 切换 `current` → 重启容器 → 健康检查）。只改了环境变量时用 `deploy/deploy.sh restart`。
 
-自建部署不用改代码：页面、二维码、安装命令和配对命令自动使用 `PUBLIC_ORIGIN`。只有 Android 外壳（`AndroidManifest.xml`、`MainActivity.java`、`Updater.java`）写死了官方地址，要自己的安装包时需要替换。
+自建部署不用改代码：页面、二维码、安装命令和配对命令自动使用 `PUBLIC_ORIGIN`。Android App 1.0.4 起可以在登录页或账号页改服务器地址（外网必须 https，局域网可以 http）。
 
 ## Android App
 
@@ -169,15 +170,21 @@ DATA_DIR=./data STATIC_DIR=./static PUBLIC_ORIGIN=http://127.0.0.1:18930 node pa
 
 - 手机拥有与电脑上 DSH 窗口相同的能力，所以插件只放行会话、工作区、技能、文件引用和确认相关的命名空间（`ALLOWED_NAMESPACES`），插件管理、设置、终端等在电脑端直接拒绝。
 - 密码 scrypt 加盐；登录会话与设备凭据只保存哈希；状态变更接口要求自定义请求头并校验来源；登录、注册、配对、验证码都有频率限制；配对码 8 位、10 分钟、一次性。
-- 直连数据通道由 WebRTC（DTLS）加密；中转连接走 TLS。中转服务不保存会话内容。
+- **端到端加密（插件 0.4.0 起）**：经服务器转发的内容用 Noise `XX_25519_ChaChaPoly_SHA256` 握手后的会话密钥加密（`packages/protocol/src/e2e.ts`，用公开测试向量校验），服务器只看到密文和流量大小。直连信令也走这条加密通道，所以 DTLS 直连和两端身份绑定。
+- **防冒充电脑**：手机首次连接时记住电脑的公钥，之后公钥变化或加密突然消失就停止连接并要求核对。安全码在手机「连接方式」和电脑 `/mobile status` 里都能看到，一致即没有中间人。首次连接时请核对一次。
+- **防冒充手机**：默认登录同一账号的手机都能用；`/mobile lock` 后电脑只接受信任的手机密钥，服务器或盗号者也进不来，用 `/mobile allow <手机码>` 放行。未锁定时，恶意服务器仍可冒充手机。
+- **加密管不到的**：网页由服务器下发，恶意服务器可以下发改过的网页。不信任官方服务就自己部署。
+- 找回密码：邮箱验证码重置（同时退出所有登录），或管理员运行 `node main.js reset-password <用户名>`。
 - 已知限制：所有手机连接共用电脑上 DSH 的 owner 权限，尚未做逐设备的权限分级。
 
 ## 验证情况与限制
 
+- 端到端加密：官方测试向量、篡改 / 重放 / 降级、锁定与放行有自动化测试；安全码、换密钥提醒、锁定、TURN 用 Chrome + 真实插件 + 假 DSH 走通。
+- 安装脚本：`install.sh` 和 `install.ps1`（macOS 上的 PowerShell 7.7）验证了安装、0.3 改名迁移、不动第三方同名包、`/mobile update`；没有在真实 Windows 上测过。
 - 自动化测试：中转服务（CSRF/来源、注册登录、邮箱验证码、配对一次性、转发、跨账号隔离、离线、移除设备）、会话转写、内容瘦身、分片。
 - 真实 DSH 桌面版 0.2.2-rc.1：手机发消息 → DSH 提问 → 手机作答，桌面同步显示。
-- 直连：Chrome ⇄ 插件（werift）在本机经 STUN 建立数据通道并完成会话加载；连接方式标记的四种状态（直连、正在直连、关闭直连后经服务器、直连失败后经服务器及立即重试）由 `scripts/conn-e2e.mjs` 在 Chrome 中验证（失败通过去掉 ICE 候选模拟）；同一脚本还验证了首次失败后约 3 秒自动转为直连、电脑端断开直连后约 10 秒发现、再过 1–6 秒重新直连；自部署的局域网 HTTP 与 Caddy HTTPS 两种方式用 Docker 走通了注册、安装脚本、配对和直连（Chrome + 真实插件 + 假 DSH，HTTPS 用本机证书）；尚未在不同网络（移动网络 ⇄ 家庭宽带）的真机间验证穿透成功率。两端都在对称型 NAT 后时无法直连，会回退中转（未部署 TURN）。
-- Android：模拟器（API 34）上验证安装、更新横幅、应用内更新全流程；真机未测。iOS 未在真机测试。
+- 直连：Chrome ⇄ 插件（werift）在本机经 STUN 建立数据通道并完成会话加载；连接方式标记的四种状态（直连、正在直连、关闭直连后经服务器、直连失败后经服务器及立即重试）由 `scripts/conn-e2e.mjs` 在 Chrome 中验证（失败通过去掉 ICE 候选模拟）；同一脚本还验证了首次失败后约 3 秒自动转为直连、电脑端断开直连后约 10 秒发现、再过 1–6 秒重新直连；自部署的局域网 HTTP 与 Caddy HTTPS 两种方式用 Docker 走通了注册、安装脚本、配对和直连（Chrome + 真实插件 + 假 DSH，HTTPS 用本机证书）；尚未在不同网络（移动网络 ⇄ 家庭宽带）的真机间验证穿透成功率。两端都在对称型 NAT 后时无法直连，会回退中转（官方未部署 TURN；支持自建，TURN 中继在 Chrome 强制中继下验证）。
+- Android：模拟器（API 34）上验证安装、更新横幅、应用内更新、切换到自建服务器再恢复；真机未测。iOS 未在真机测试。
 - 语音：Chrome（以 WAV 文件模拟麦克风）⇄ 本地中转 ⇄ 真实插件识别模块全流程通过；识别模块在 DSH 自带的 Electron 44 / Node 24 运行时中验证。尚未在手机真机上录音测试；朗读回复只做了文本处理的单元测试。识别模型只针对普通话，中英混说时英文单词识别较差，也不加标点（停顿处补逗号）。
 - 工具审批卡片（`approval/request`）的代码路径与提问相同，但未在真实审批策略下触发验证。
 

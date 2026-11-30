@@ -171,6 +171,10 @@ export class Store {
     this.db.prepare('DELETE FROM login_sessions WHERE token_hash = ?').run(tokenHash);
   }
 
+  deleteLogins(userId: string): void {
+    this.db.prepare('DELETE FROM login_sessions WHERE user_id = ?').run(userId);
+  }
+
   deleteOtherLogins(userId: string, keepHash: string): void {
     this.db.prepare('DELETE FROM login_sessions WHERE user_id = ? AND token_hash != ?').run(userId, keepHash);
   }

@@ -147,12 +147,15 @@ function sendOver(channel: RTCDataChannel, frame: DeviceFrame): void {
   for (const part of fragment(JSON.stringify(frame))) channel.send(part);
 }
 
-/** werift takes one URL per entry and no TURN-less credentials. */
-function normalizeIce(servers: IceServer[]): {urls: string; username?: string; credential?: string}[] {
-  const out: {urls: string; username?: string; credential?: string}[] = [];
+/**
+ * werift takes one URL per entry. TURN stays with the phone: one relayed end is enough, and an
+ * unreachable TURN server makes werift fail the whole setup instead of trying the other routes.
+ */
+function normalizeIce(servers: IceServer[]): {urls: string}[] {
+  const out: {urls: string}[] = [];
   for (const s of servers) {
     for (const url of Array.isArray(s.urls) ? s.urls : [s.urls]) {
-      if (typeof url === 'string' && /^(stun|turn)s?:/.test(url)) out.push({urls: url, username: s.username, credential: s.credential});
+      if (typeof url === 'string' && /^stuns?:/.test(url)) out.push({urls: url});
     }
   }
   return out.slice(0, 6);

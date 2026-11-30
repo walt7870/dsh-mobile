@@ -4,6 +4,7 @@
 // packages/bridge/dist (see scripts/voice-e2e.mjs).
 // usage: node <bundled harness> <relayBase> <deviceToken>
 import {Tunnel} from '../packages/bridge/src/tunnel';
+import {Identity} from '../packages/bridge/src/identity';
 
 const [relayUrl, token] = process.argv.slice(2);
 const now = Date.now();
@@ -40,8 +41,10 @@ const ctx = {
     return undefined;
   },
 };
-const tunnel = new Tunnel(ctx as never, {relayUrl: relayUrl!, token: token!, log: m => console.log(m)});
+const tunnel = new Tunnel(ctx as never, {relayUrl: relayUrl!, token: token!, identity: new Identity(), log: m => console.log(m)});
 tunnel.start();
 setInterval(() => {
   if (calls.length) console.log('CALLS', JSON.stringify(calls.splice(0)));
 }, 500);
+// For tests: drop every direct link, as if the computer's network went away.
+process.on('SIGUSR2', () => (tunnel as any).p2p.closeAll());

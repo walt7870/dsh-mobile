@@ -16,8 +16,8 @@ import {createServer, type IncomingMessage, type Server, type ServerResponse} fr
 import {extname, join, normalize, resolve} from 'node:path';
 import type {Duplex} from 'node:stream';
 import {WebSocketServer} from 'ws';
-import {CLOSE, DEFAULT_ICE_SERVERS, MAX_FRAME_BYTES, PROTOCOL, type DeviceHostInfo, type IceServer, type PublicUser} from '@dsh-mobile/protocol';
-import {randomInt} from 'node:crypto';
+import {CLOSE, DEFAULT_ICE_SERVERS, MAX_SOCKET_BYTES, PROTOCOL, type DeviceHostInfo, type IceServer, type PublicUser} from '@dsh-mobile/protocol';
+import {createHmac, randomInt} from 'node:crypto';
 import {hashPassword, id, pairCode, sha256, token, verifyPassword} from './crypto.js';
 import {Store, type UserRow} from './db.js';
 import {authorizeUrl, exchangeCode, type FeishuConfig} from './feishu.js';
@@ -39,6 +39,8 @@ export interface RelayConfig {
   mailer: Mailer | null;
   /** STUN/TURN servers for the point-to-point link; the phone passes them on to the desktop. */
   iceServers?: IceServer[];
+  /** coturn with `use-auth-secret`: signed-in phones get credentials that expire. */
+  turn?: {urls: string[]; secret: string};
   log?: (message: string) => void;
 }
 
@@ -71,6 +73,7 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
   '.sh': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
   '.tgz': 'application/gzip',
   '.apk': 'application/vnd.android.package-archive',
 };
@@ -126,7 +129,7 @@ export function createRelay(config: RelayConfig): Relay {
   const mailer = config.mailer;
   const wss = new WebSocketServer({
     noServer: true,
-    maxPayload: MAX_FRAME_BYTES,
+    maxPayload: MAX_SOCKET_BYTES,
     handleProtocols: p => (p.has(PROTOCOL) ? PROTOCOL : false),
     // Session JSON compresses several times over; small control frames stay uncompressed.
     perMessageDeflate: {threshold: 1024, zlibDeflateOptions: {level: 4}, concurrencyLimit: 4},
@@ -234,6 +237,42 @@ export function createRelay(config: RelayConfig): Relay {
     if (password.length < 8 || password.length > 128) throw new HttpError(400, '密码长度需为 8–128 位');
   };
 
+  type CodePurpose = 'register' | 'reset';
+  // A code mailed for one purpose is worthless for the other.
+  const codeHash = (email: string, code: string, purpose: CodePurpose) => sha256(purpose === 'register' ? `${email}:${code}` : `${email}:${purpose}:${code}`);
+
+  /** Mail a fresh code, at most one a minute and ten a day per address. */
+  const sendCode = async (email: string, purpose: CodePurpose): Promise<{ok: true; cooldownSeconds: number; expiresInSeconds: number}> => {
+    const now = Date.now();
+    const prev = store.emailCode(email);
+    if (prev && now - prev.sent_at < CODE_COOLDOWN_MS) {
+      throw new HttpError(429, `发送太频繁，请 ${Math.ceil((CODE_COOLDOWN_MS - (now - prev.sent_at)) / 1000)} 秒后再试`);
+    }
+    const sameDay = prev && now - prev.day_start < 24 * 3600_000;
+    const dayCount = sameDay ? prev.day_count + 1 : 1;
+    if (dayCount > CODE_DAILY_MAX) throw new HttpError(429, '今天发送次数已达上限，请明天再试');
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    store.putEmailCode(email, codeHash(email, code, purpose), now, now + CODE_TTL_MS, sameDay ? prev.day_start : now, dayCount);
+    try {
+      await mailer!.sendCode(email, code, CODE_TTL_MS / 60_000, purpose);
+    } catch (error) {
+      log(`mail to ${email.replace(/^(.).*@/, '$1***@')} failed: ${error instanceof Error ? error.message : String(error)}`);
+      store.spendEmailCode(email);
+      throw new HttpError(502, '验证码发送失败，请检查邮箱地址或稍后再试');
+    }
+    return {ok: true, cooldownSeconds: CODE_COOLDOWN_MS / 1000, expiresInSeconds: CODE_TTL_MS / 1000};
+  };
+
+  const checkCode = (email: string, code: string, purpose: CodePurpose): void => {
+    const record = store.emailCode(email);
+    if (!record || !record.code_hash || record.expires_at <= Date.now()) throw new HttpError(400, '验证码已失效，请重新获取');
+    if (record.attempts >= CODE_ATTEMPTS) throw new HttpError(400, '验证码错误次数过多，请重新获取');
+    if (!/^\d{6}$/.test(code) || codeHash(email, code, purpose) !== record.code_hash) {
+      store.bumpEmailAttempt(email);
+      throw new HttpError(400, `验证码不正确，还可以再试 ${CODE_ATTEMPTS - record.attempts - 1} 次`);
+    }
+  };
+
   async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? 'GET';
     const mutating = method !== 'GET' && method !== 'HEAD';
@@ -248,9 +287,16 @@ export function createRelay(config: RelayConfig): Relay {
         feishu: feishu !== null,
         register: config.allowRegister,
         emailVerify: mailer !== null,
+        // pages cached from before /ice existed read it here
         iceServers: config.iceServers ?? DEFAULT_ICE_SERVERS,
-        version: '0.3.0',
+        version: '0.4.0',
       });
+    }
+
+    if (method === 'GET' && path === '/ice') {
+      const user = requireUser(req);
+      const stun = config.iceServers ?? DEFAULT_ICE_SERVERS;
+      return json(res, 200, {iceServers: config.turn ? [turnServer(config.turn, user.id), ...stun] : stun});
     }
 
     if (method === 'GET' && path === '/me') {
@@ -265,25 +311,8 @@ export function createRelay(config: RelayConfig): Relay {
       const email = str(body.email, '邮箱', 254).toLowerCase();
       if (!EMAIL.test(email)) throw new HttpError(400, '邮箱格式不正确');
       if (store.userByEmail(email)) throw new HttpError(409, '这个邮箱已经注册，请直接登录');
-      const now = Date.now();
-      const prev = store.emailCode(email);
-      if (prev && now - prev.sent_at < CODE_COOLDOWN_MS) {
-        throw new HttpError(429, `发送太频繁，请 ${Math.ceil((CODE_COOLDOWN_MS - (now - prev.sent_at)) / 1000)} 秒后再试`);
-      }
-      const sameDay = prev && now - prev.day_start < 24 * 3600_000;
-      const dayCount = sameDay ? prev.day_count + 1 : 1;
-      if (dayCount > CODE_DAILY_MAX) throw new HttpError(429, '今天发送次数已达上限，请明天再试');
       if (!codeIpLimiter.take(clientIp(req))) throw new HttpError(429, '发送太频繁，请稍后再试');
-      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-      store.putEmailCode(email, sha256(`${email}:${code}`), now, now + CODE_TTL_MS, sameDay ? prev.day_start : now, dayCount);
-      try {
-        await mailer.sendCode(email, code, CODE_TTL_MS / 60_000);
-      } catch (error) {
-        log(`mail to ${email.replace(/^(.).*@/, '$1***@')} failed: ${error instanceof Error ? error.message : String(error)}`);
-        store.spendEmailCode(email);
-        throw new HttpError(502, '验证码发送失败，请检查邮箱地址或稍后再试');
-      }
-      return json(res, 200, {ok: true, cooldownSeconds: CODE_COOLDOWN_MS / 1000, expiresInSeconds: CODE_TTL_MS / 1000});
+      return json(res, 200, await sendCode(email, 'register'));
     }
 
     if (method === 'POST' && path === '/auth/register') {
@@ -293,13 +322,7 @@ export function createRelay(config: RelayConfig): Relay {
       if (mailer) {
         email = str(body.email, '邮箱', 254).toLowerCase();
         const code = typeof body.code === 'string' ? body.code.trim() : '';
-        const record = store.emailCode(email);
-        if (!record || !record.code_hash || record.expires_at <= Date.now()) throw new HttpError(400, '验证码已失效，请重新获取');
-        if (record.attempts >= CODE_ATTEMPTS) throw new HttpError(400, '验证码错误次数过多，请重新获取');
-        if (!/^\d{6}$/.test(code) || sha256(`${email}:${code}`) !== record.code_hash) {
-          store.bumpEmailAttempt(email);
-          throw new HttpError(400, `验证码不正确，还可以再试 ${CODE_ATTEMPTS - record.attempts - 1} 次`);
-        }
+        checkCode(email, code, 'register');
         if (store.userByEmail(email)) throw new HttpError(409, '这个邮箱已经注册，请直接登录');
       }
       const username = str(body.username, '用户名', 32);
@@ -325,6 +348,32 @@ export function createRelay(config: RelayConfig): Relay {
       if (email) store.spendEmailCode(email);
       startLogin(req, res, row.id);
       return json(res, 201, {user: publicUser(row)});
+    }
+
+    if (method === 'POST' && path === '/auth/reset-code') {
+      if (!mailer) throw new HttpError(404, '这个服务器没有启用邮件，请联系管理员重置密码');
+      if (!codeIpLimiter.take(clientIp(req))) throw new HttpError(429, '发送太频繁，请稍后再试');
+      const email = str((await readJson(req)).email, '邮箱', 254).toLowerCase();
+      if (!EMAIL.test(email)) throw new HttpError(400, '邮箱格式不正确');
+      // Registration already tells whether an address is taken, so hiding it here would only confuse.
+      if (!store.userByEmail(email)) throw new HttpError(404, '没有账号使用这个邮箱');
+      return json(res, 200, await sendCode(email, 'reset'));
+    }
+
+    if (method === 'POST' && path === '/auth/reset') {
+      if (!mailer) throw new HttpError(404, '这个服务器没有启用邮件，请联系管理员重置密码');
+      const body = await readJson(req);
+      const email = str(body.email, '邮箱', 254).toLowerCase();
+      const password = typeof body.password === 'string' ? body.password : '';
+      checkPassword(password);
+      checkCode(email, typeof body.code === 'string' ? body.code.trim() : '', 'reset');
+      const user = store.userByEmail(email);
+      if (!user) throw new HttpError(404, '没有账号使用这个邮箱');
+      store.spendEmailCode(email); // before hashing, so a second request cannot reuse the code
+      store.setPassword(user.id, await hashPassword(password));
+      store.deleteLogins(user.id);
+      startLogin(req, res, user.id);
+      return json(res, 200, {user: publicUser(user)});
     }
 
     if (method === 'POST' && path === '/auth/login') {
@@ -496,6 +545,7 @@ export function createRelay(config: RelayConfig): Relay {
   function serveStatic(req: IncomingMessage, res: ServerResponse, path: string): void {
     // One web root: the app (which is also the home page) plus install.sh and download/.
     if (path === '/app' || path.startsWith('/app/')) return redirect(res, `${base}/`);
+    if (path === '/download/dsh-mobile-bridge.tgz') return redirect(res, `${base}/download/dsh-suixing.tgz`); // its name before 0.4
     // Speech models the plugin downloads on first use: kept in DATA_DIR/models, outside releases.
     const model = path.startsWith('/download/models/') && modelsRoot;
     const root = model ? modelsRoot : join(staticRoot, 'web');
@@ -523,8 +573,8 @@ export function createRelay(config: RelayConfig): Relay {
     };
     if (ext === '.html') Object.assign(headers, {'referrer-policy': 'same-origin', 'x-frame-options': 'DENY'});
     if (ext === '.apk') headers['content-disposition'] = `attachment; filename="dsh-mobile.apk"; filename*=UTF-8''${encodeURIComponent('DSH随行.apk')}`;
-    if (ext === '.tgz') headers['content-disposition'] = 'attachment; filename="dsh-mobile-bridge.tgz"';
-    if (!model && (file === join(root, 'index.html') || file === join(root, 'install.sh'))) {
+    if (ext === '.tgz') headers['content-disposition'] = 'attachment; filename="dsh-suixing.tgz"';
+    if (!model && (file === join(root, 'index.html') || file === join(root, 'install.sh') || file === join(root, 'install.ps1'))) {
       const body = Buffer.from(readFileSync(file, 'utf8').replaceAll(OFFICIAL_URL, `${config.publicOrigin}${base}`));
       res.writeHead(200, {...headers, 'content-length': String(body.length)});
       res.end(req.method === 'HEAD' ? undefined : body);
@@ -605,6 +655,14 @@ export function createRelay(config: RelayConfig): Relay {
       store.db.close();
     },
   };
+}
+
+const TURN_TTL_S = 12 * 3600;
+
+/** Time-limited TURN credentials (the scheme coturn calls the TURN REST API). */
+export function turnServer(turn: {urls: string[]; secret: string}, userId: string, now = Date.now()): IceServer {
+  const username = `${Math.floor(now / 1000) + TURN_TTL_S}:${userId}`;
+  return {urls: turn.urls, username, credential: createHmac('sha1', turn.secret).update(username).digest('base64')};
 }
 
 function isLoopbackOrigin(origin: string, req: IncomingMessage): boolean {
