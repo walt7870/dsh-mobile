@@ -7,7 +7,7 @@ import {RemoteError, type StreamHandle} from '../lib/link';
 import type {Desktop, Interaction, QuestionRequest} from '../lib/desktop';
 import {go} from '../lib/router';
 import {Markdown} from '../components/Markdown';
-import {Alert, CenterState, Spinner, TopBar} from '../components/ui';
+import {Alert, CenterState, TopBar} from '../components/ui';
 import {MicButton, VoicePanel, voicePrefs} from '../components/VoicePanel';
 import {isSpeaking, onSpeaking, speak, stopSpeaking} from '../lib/speech';
 import {statusText, useDesktop} from './Sessions';
